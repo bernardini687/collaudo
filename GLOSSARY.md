@@ -15,8 +15,12 @@ The frozen description of the toy app, identical for every impresa: its user sto
 _Avoid_: app spec, spec (on its own), PRD
 
 **Contract**:
-The part of the blueprint that fixes routes, selectors and data shapes, so the hidden suite can judge any impresa's app from the outside.
+The part of the blueprint that fixes routes, selectors and observable behaviour, so the hidden suite can judge any impresa's app from the outside.
 _Avoid_: API spec, interface
+
+**Start convention**:
+The part of the contract that says how any cantiere's app is started from a fresh checkout and where it answers, whatever stack the impresa chose.
+_Avoid_: entrypoint, boot script
 
 **Work order**:
 One unit of the blueprint that an impresa builds in a single pass of its workflow.
@@ -65,3 +69,7 @@ _Avoid_: run, batch, experiment
 **Hidden suite**:
 The black-box acceptance tests, written from the blueprint and never shown to any impresa, that judge a cantiere's running app over HTTP or in a browser.
 _Avoid_: test suite, evals
+
+**Did not start**:
+The verdict on a cantiere whose app never answers under the start convention. Every hidden test counts as failed, but the verdict keeps it apart from an app that started and failed tests.
+_Avoid_: crashed, broken build, zero score
