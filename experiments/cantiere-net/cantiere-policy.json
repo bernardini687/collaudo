@@ -1,0 +1,1 @@
+{"rules":[{"domain":"api.anthropic.com","action":"allow"},{"domain":"registry.npmjs.org","action":"allow"},{"domain":"*","action":"deny"}]}
