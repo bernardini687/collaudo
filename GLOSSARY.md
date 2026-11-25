@@ -33,8 +33,24 @@ The starter repository an impresa begins from; any starter repo can be plugged i
 _Avoid_: boilerplate, scaffold, starter
 
 **Workflow**:
-What the agent does for each work order, such as implement only, or implement then simplify then review.
+The declared way an agent works through the work orders: a harness, the skills it is given, the phases each work order passes through, and the steering that shapes them. Reproducible and testable on its own, apart from any template.
 _Avoid_: pipeline, process
+
+**Harness**:
+The coding-agent program a workflow runs, such as Claude Code.
+_Avoid_: agent CLI, runtime
+
+**Phase**:
+One step of a workflow: a fresh, unattended session that invokes one skill on one work order.
+_Avoid_: stage, step, pass
+
+**Steering**:
+Instructions appended to a phase's session to override what a skill would otherwise do. Base steering belongs to Collaudo and is identical for every workflow; the rest belongs to the workflow.
+_Avoid_: override, prompt patch
+
+**Guard**:
+A rule the harness enforces on a phase, whatever the agent decides, such as a skill made unavailable or a command refused. Like steering, it has a base layer owned by Collaudo and a per-phase layer owned by the workflow.
+_Avoid_: restriction, policy, block
 
 **Cantiere** (pl. cantieri):
 One execution of an impresa from a clean start to its collaudo, on its own isolated machine with its own address.
