@@ -45,7 +45,7 @@ The coding-agent program a workflow runs, such as Claude Code.
 _Avoid_: agent CLI, runtime
 
 **Phase**:
-One step of a workflow: a fresh, unattended session that invokes one skill on one work order.
+One step of a workflow: a fresh, unattended session given one prompt, often a single skill, for one work order.
 _Avoid_: stage, step, pass
 
 **Steering**:
