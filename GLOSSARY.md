@@ -77,3 +77,7 @@ _Avoid_: linter, quality gate, code review
 **Did not start**:
 The verdict on a cantiere whose app never answers under the start convention. Every hidden test counts as failed, but the verdict keeps it apart from an app that started and failed tests.
 _Avoid_: crashed, broken build, zero score
+
+**Stopped by usage limit**:
+The verdict on a cantiere whose work orders were not all attempted because the Claude seat's usage ran out during the gara. What it did build is still judged, but the verdict keeps it apart from a cantiere that finished its work orders.
+_Avoid_: failed, timed out, aborted
