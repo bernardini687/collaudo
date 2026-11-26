@@ -83,6 +83,7 @@
   .cover .idx { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 24px; }
   .cover .idx a { display: flex; flex-direction: column; align-items: center; gap: 8px; background: var(--cream); border: 1px solid #e2dccb; border-radius: 8px; padding: 16px 8px 12px; text-decoration: none; color: var(--ink); font-size: 13px; }
   .cover .blurb { font-size: 15px; line-height: 24px; max-width: 560px; margin: 32px auto 0; color: var(--ink); }
+  .cover .blurb-sign { font-size: 13px; line-height: 24px; color: var(--muted); max-width: 560px; margin: 4px auto 0; text-align: right; }
   .cover .also { font-size: 12px; line-height: 20px; color: var(--muted); max-width: 560px; margin: 12px auto 0; }
   .cover .back { position: absolute; left: 0; top: 0; font-size: 13px; }
   .cover { position: relative; }
@@ -278,11 +279,16 @@ const clock = m => { const d = m >= 1440 ? 'Sat' : 'Fri'; m %= 1440; return `${d
 const hm = m => m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}min` : `${m}min`;
 const GARA = { name: 'gara-1', blueprint: 'kanban@kanban-v1', commit: 'b191182', templateCommit: '3f9a2c1', harness: '2.1.322', grid: '2 templates × 2 workflows × 1 repetition', started: clock(START), ended: clock(NIGHT.end), duration: hm(NIGHT.end - START) };
 
-const BLURB = "With just 1 repetition, results can't be considered conclusive, nevertheless they may give some hint. Anyways, I don't have infinite tokens at my disposal to run a conclusive experiment.";
-const REPO = 'https://github.com/bernardini687';
-const CONFOUNDS = [
+// from the gara config (written by the author when the gara is designed)
+const FOREWORD = "With just 1 repetition, results can't be considered conclusive, nevertheless they may give a hint. My boss, Mr. Collaudo, does not give me infinite tokens to run a conclusive experiment, anyways...";
+const GARA_NOTES = [
   'The bun-backend template is a backend template building a browser app.',
-  "A template's AGENTS.md partly reveals the impresa to the code reviewer.",
+  "The bun-backend template's AGENTS.md partly reveals the impresa to the code reviewer.",
+];
+const REPO = 'https://github.com/bernardini687';
+// from Collaudo itself (the same for every gara, versioned with the Collaudo commit): on a "How Mr. Collaudo judges" page
+const CONFOUNDS = [
+  'The certificates follow the order the cantieri ran, not a ranking.',
   'One reviewer run per cantiere; run-to-run variance is not averaged away.',
   'Round-robin with a rotating start: order is recorded, not randomised.',
 ];
@@ -330,7 +336,7 @@ function VariantA() {
         ${BASE.map(k => byKey[k]).map(c => `<tr><td><b>${c.label}</b></td><td>${statusChip(c)}</td><td><b>${c.storiesPassed}</b>/40 stories</td></tr>`).join('')}
       </table>
       <p><a href="?variant=D" style="display:inline-block;background:#4a4436;color:#fffdf7;padding:10px 18px;border-radius:6px;text-decoration:none;font-family:Georgia,serif">Inspect the four certificates</a></p>
-      <div class="sig">${proseOk ? 'Signed,<br><i style="font-size:20px">Mr. Collaudo</i>' : '<span class="muted">(unsigned: generated without Mr. Collaudo)</span>'}</div>
+      <div class="sig">${proseOk ? 'Signed,<br><span style="font-family:Homemade Apple,cursive;font-size:20px;line-height:44px">Mr. Collaudo</span>' : '<span class="muted">(unsigned: generated without Mr. Collaudo)</span>'}</div>
     </div>
   </div>
   <p class="sim">Simulate: <a href="?variant=A">note present</a> · <a href="?variant=A&noprose">closing step failed</a> · <i>email clients strip SVG, so the teaser stays plain HTML</i></p>`;
@@ -441,8 +447,9 @@ function VariantD() {
       <h1>Collaudo of ${GARA.name}</h1>
       <div class="prov">${GARA.started} → ${GARA.ended} · blueprint <span class="mono">${GARA.blueprint}</span> · judged by <a href="${REPO}/collaudo/tree/${GARA.commit}" title="the Collaudo commit this gara was launched from: driver, hidden suite, base layer and workflow files">Collaudo <span class="mono">@${GARA.commit}</span></a> · weekly usage ${NIGHT.week.from}% → ${NIGHT.week.to}%</div>
       <div class="idx">${BASE.map(k => byKey[k]).map(c => `<a href="#cert-${c.key}">${seal(c, 88)}<b>${c.template} × ${c.workflow}</b></a>`).join('')}</div>
-      <p class="blurb">${BLURB}</p>
-      <p class="also">The certificates follow the order the cantieri ran, not a ranking. ${CONFOUNDS.join(' ')}</p>
+      <p class="blurb">${FOREWORD}</p>
+      <p class="blurb-sign">— Author of Collaudo</p>
+      <p class="also">${GARA_NOTES.join(' ')} <a href="#" title="a static page shipped with Collaudo: method, order, reviewer variance">How Mr. Collaudo judges →</a></p>
     </div>
     ${BASE.map((k, i) => cert(byKey[k], i)).join('')}
   </div>`;
