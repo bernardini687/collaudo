@@ -85,3 +85,7 @@ _Avoid_: crashed, broken build, zero score
 **Stopped**:
 The verdict on a cantiere whose work orders were not all attempted, either because shared usage ran out (stopped by usage limit) or because its machine failed (stopped by infrastructure failure). What it did build is still judged, but the verdict keeps it apart from a cantiere that finished its work orders and names the cause.
 _Avoid_: failed, timed out, aborted, crashed, lost
+
+**Certificate** (certificato di collaudo):
+The signed record of one cantiere's collaudo, self-contained: what the impresa was, what it carried out, how it started, what the hidden suite accepted, what the shared checker found and what it cost, sealed with its verdict. A gara's certificates, behind a cover, are its morning verdict.
+_Avoid_: report card, scorecard, result page
