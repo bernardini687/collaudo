@@ -78,15 +78,24 @@
   .certs .mono, .certs code { font-family: var(--mono); font-size: 12px; }
   .certs .num { font-size: 11px; line-height: var(--line); letter-spacing: .15em; text-transform: uppercase; color: var(--olive); }
   .cover { text-align: center; margin: 10px 0 40px; }
-  .cover h1 { font-weight: 300; font-size: 32px; line-height: 40px; }
+  .cover h1 { font-family: var(--serif); font-weight: 400; font-size: 36px; line-height: 48px; }
   .cover .prov { font-size: 12px; line-height: 20px; color: var(--muted); margin-top: 8px; }
   .cover .idx { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 24px; }
   .cover .idx a { display: flex; flex-direction: column; align-items: center; gap: 8px; background: var(--cream); border: 1px solid #e2dccb; border-radius: 8px; padding: 16px 8px 12px; text-decoration: none; color: var(--ink); font-size: 13px; }
-  .cover p { font-size: 12px; line-height: 20px; color: var(--muted); max-width: 580px; margin: 24px auto 0; }
+  .cover .blurb { font-size: 15px; line-height: 24px; max-width: 560px; margin: 32px auto 0; color: var(--ink); }
+  .cover .also { font-size: 12px; line-height: 20px; color: var(--muted); max-width: 560px; margin: 12px auto 0; }
+  .cover .back { position: absolute; left: 0; top: 0; font-size: 13px; }
+  .cover { position: relative; }
+  .gare { display: flex; flex-direction: column; gap: 16px; margin-top: 8px; }
+  .gare a.row, .gare div.row { display: grid; grid-template-columns: 1fr auto; gap: 24px; align-items: center; background: var(--cream); border: 1px solid #e2dccb; border-radius: 8px; padding: 20px 24px; color: var(--ink); text-decoration: none; }
+  .gare a.row:hover { box-shadow: 0 4px 18px rgba(80,60,20,.08); }
+  .gare .name { font-family: var(--serif); font-size: 24px; line-height: 32px; }
+  .gare .meta { font-size: 13px; line-height: 20px; color: var(--muted); }
+  .gare .seals { display: flex; gap: 4px; }
 
   .cert { background: var(--cream); border: 1px solid #e2dccb; box-shadow: 0 1px 0 #e2dccb, 0 8px 30px rgba(80,60,20,.06); padding: 40px 48px; margin-bottom: 40px; position: relative; font-size: 14px; line-height: var(--line); }
   .cert::before { content: ""; position: absolute; inset: 8px; border: 1px solid var(--rule); pointer-events: none; }
-  .cert h2 { font-weight: 300; font-size: 28px; line-height: 32px; letter-spacing: .01em; margin-bottom: 24px; }
+  .cert h2 { font-family: var(--serif); font-weight: 400; font-size: 30px; line-height: 40px; letter-spacing: .01em; margin-bottom: 24px; }
   .seal { position: absolute; top: 18px; right: 30px; width: 132px; height: 132px; mix-blend-mode: multiply; opacity: .82; pointer-events: none; }
   .seal.finished { color: #2a8a50; } .seal.dns { color: var(--dns); } .seal.stopped { color: var(--stop); }
 
@@ -267,10 +276,11 @@ const NIGHT = { events: [], lanes: Object.fromEntries(BASE.map(k => [k, []])), w
 })();
 const clock = m => { const d = m >= 1440 ? 'Sat' : 'Fri'; m %= 1440; return `${d} ${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
 const hm = m => m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}min` : `${m}min`;
-const GARA = { name: 'gara-1', label: 'directional', blueprint: 'kanban@kanban-v1', commit: 'b191182', templateCommit: '3f9a2c1', harness: '2.1.322', grid: '2 templates × 2 workflows × 1 repetition', started: clock(START), ended: clock(NIGHT.end), duration: hm(NIGHT.end - START) };
+const GARA = { name: 'gara-1', blueprint: 'kanban@kanban-v1', commit: 'b191182', templateCommit: '3f9a2c1', harness: '2.1.322', grid: '2 templates × 2 workflows × 1 repetition', started: clock(START), ended: clock(NIGHT.end), duration: hm(NIGHT.end - START) };
 
+const BLURB = "With just 1 repetition, results can't be considered conclusive, nevertheless they may give some hint. Anyways, I don't have infinite tokens at my disposal to run a conclusive experiment.";
+const REPO = 'https://github.com/bernardini687';
 const CONFOUNDS = [
-  'One repetition per impresa: every difference is directional, not significant.',
   'The bun-backend template is a backend template building a browser app.',
   "A template's AGENTS.md partly reveals the impresa to the code reviewer.",
   'One reviewer run per cantiere; run-to-run variance is not averaged away.',
@@ -336,13 +346,15 @@ const hash = s => { let h = 2166136261; for (const ch of s) { h ^= ch.charCodeAt
 const LANG_COLOR = { TypeScript: '#3178c6', JavaScript: '#d9b526', CSS: '#8e5fbf', HTML: '#e2582c' };
 const STATE_COLOR = { pass: 'var(--pass)', partial: 'var(--partial)', fail: 'var(--fail)', dns: 'var(--dns)', notbuilt: '' };
 const STATE_LABEL = { pass: 'accepted', partial: 'some tests fail', fail: 'rejected', notbuilt: 'not attempted', dns: 'app never answered' };
-function seal(c, mini = false) {
+const RING = `MR. COLLAUDO ★ GARA-1 ★ 28 · XI · 2026 ★`;
+function seal(c, size = null, ring = RING) {
+  const mini = size != null;
   // stable per cantiere, so the "random" placement survives a reload and a screenshot
   const h = hash(c.key + 'seal'), r = i => ((h >>> (i * 8)) & 255) / 255;
   const rot = -24 + r(0) * 34, dx = -18 + r(1) * 26, dy = -10 + r(2) * 20;
   const word = c.status === 'finished' ? 'COLLAUDATO' : c.status === 'dns' ? 'DID NOT START' : 'STOPPED';
-  const id = `${c.key}${mini ? 'm' : ''}`;
-  return `<svg class="seal ${c.status}" viewBox="0 0 132 132" style="${mini ? 'position:static;width:88px;height:88px;' : ''}transform:translate(${mini ? dx / 3 : dx}px,${mini ? dy / 3 : dy}px) rotate(${rot}deg)">
+  const id = `${c.key}${mini ? 'm' + size : ''}`;
+  return `<svg class="seal ${c.status}" viewBox="0 0 132 132" style="${mini ? `position:static;width:${size}px;height:${size}px;` : ''}transform:translate(${mini ? dx / 3 : dx}px,${mini ? dy / 3 : dy}px) rotate(${rot}deg)">
     <defs>
       <filter id="ink-${id}"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="${h % 97}" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4"/></filter>
       <path id="arc-${id}" d="M66,66 m-47,0 a47,47 0 1,1 94,0 a47,47 0 1,1 -94,0"/>
@@ -351,7 +363,7 @@ function seal(c, mini = false) {
       <circle cx="66" cy="66" r="62" fill="none" stroke="currentColor" stroke-width="3.2"/>
       <circle cx="66" cy="66" r="57" fill="none" stroke="currentColor" stroke-width="1"/>
       <circle cx="66" cy="66" r="38" fill="none" stroke="currentColor" stroke-width="1.2"/>
-      <text fill="currentColor" style="font-family:var(--mono)" font-size="9" font-weight="600"><textPath href="#arc-${id}" textLength="292" lengthAdjust="spacing">MR. COLLAUDO ★ ${GARA.name.toUpperCase()} ★ 28 · XI · 2026 ★</textPath></text>
+      <text fill="currentColor" style="font-family:var(--mono)" font-size="9" font-weight="600"><textPath href="#arc-${id}" textLength="292" lengthAdjust="spacing">${ring}</textPath></text>
       <text x="66" y="56" text-anchor="middle" fill="currentColor" style="font-family:var(--sans)" font-weight="600" font-size="${word.length > 10 ? 7.5 : 9}" letter-spacing="1">${word}</text>
       <text x="66" y="83" text-anchor="middle" fill="currentColor" style="font-family:var(--serif)" font-size="26">${c.storiesPassed}<tspan font-size="13">/40</tspan></text>
     </g>
@@ -370,10 +382,9 @@ function VariantD() {
     return `
     <section class="cert" id="cert-${c.key}">
       ${seal(c)}
-      <div class="num">${GARA.name} · cantiere ${i + 1} of 4</div>
       <h2>Certificato di collaudo</h2>
       <div class="kv">
-        <span class="k">Template</span><div>${c.template === 'bare' ? 'bare <span class="muted">· empty directory</span>' : `bun-backend <span class="muted mono">@${GARA.templateCommit}</span>`}</div>
+        <span class="k">Template</span><div>${c.template === 'bare' ? 'bare <span class="muted">· empty directory</span>' : `bun-backend <a class="mono" href="${REPO}/bun-backend-template/commit/${GARA.templateCommit}" title="the template commit this cantiere was scaffolded from">@${GARA.templateCommit}</a>`}</div>
         <span class="k">Workflow</span><div>${c.workflow} <span class="muted">· ${c.wf.name}</span></div>
         <span class="k">Harness</span><div>${c.harness}</div>
         <span class="k">Toolchain</span><div>${c.toolchain}</div>
@@ -425,13 +436,37 @@ function VariantD() {
   };
   return `<div class="certs">
     <div class="cover">
-      <div class="num">${GARA.grid} · ${GARA.label}</div>
+      <a class="back" href="?variant=I">← All gare</a>
+      <div class="num">${GARA.grid}</div>
       <h1>Collaudo of ${GARA.name}</h1>
-      <div class="prov">${GARA.started} → ${GARA.ended} · blueprint <span class="mono">${GARA.blueprint}</span> · Collaudo <span class="mono">${GARA.commit}</span> · weekly usage ${NIGHT.week.from}% → ${NIGHT.week.to}%</div>
-      <div class="idx">${BASE.map(k => byKey[k]).map(c => `<a href="#cert-${c.key}">${seal(c, true)}<b>${c.template} × ${c.workflow}</b></a>`).join('')}</div>
-      <p>In the order the cantieri ran, not ranked. ${CONFOUNDS.join(' ')}</p>
+      <div class="prov">${GARA.started} → ${GARA.ended} · blueprint <span class="mono">${GARA.blueprint}</span> · judged by <a href="${REPO}/collaudo/tree/${GARA.commit}" title="the Collaudo commit this gara was launched from: driver, hidden suite, base layer and workflow files">Collaudo <span class="mono">@${GARA.commit}</span></a> · weekly usage ${NIGHT.week.from}% → ${NIGHT.week.to}%</div>
+      <div class="idx">${BASE.map(k => byKey[k]).map(c => `<a href="#cert-${c.key}">${seal(c, 88)}<b>${c.template} × ${c.workflow}</b></a>`).join('')}</div>
+      <p class="blurb">${BLURB}</p>
+      <p class="also">The certificates follow the order the cantieri ran, not a ranking. ${CONFOUNDS.join(' ')}</p>
     </div>
     ${BASE.map((k, i) => cert(byKey[k], i)).join('')}
+  </div>`;
+}
+
+// I: the index of gare. What the main Sprite serves at `/`; each gara's cover and certificates sit one level down.
+const TRACER = { key: 'tracer-bunB', status: 'finished', storiesPassed: 10, template: 'bun-backend', workflow: 'B' };
+function VariantI() {
+  const gare = [
+    { name: GARA.name, href: '?variant=D', when: `${GARA.started} → ${GARA.ended}, 28 Nov 2026`, grid: GARA.grid, scope: 'all 6 work orders',
+      seals: BASE.map(k => seal(byKey[k], 64)).join('') },
+    { name: 'tracer', href: null, when: 'Fri 15:02 → Fri 16:10, 27 Nov 2026', grid: '1 template × 1 workflow × 1 repetition', scope: 'WO1 only · apps torn down',
+      seals: seal(TRACER, 64, 'MR. COLLAUDO ★ TRACER ★ 27 · XI · 2026 ★') },
+  ];
+  return `<div class="certs">
+    <div class="cover">
+      <div class="num">Mr. Collaudo's register</div>
+      <h1>Gare</h1>
+      <p class="also" style="font-size:14px;line-height:22px">Each gara pits starter templates against agent workflows on the same frozen blueprint, then judges every result with a hidden suite no agent has seen.</p>
+    </div>
+    <div class="gare">${gare.map(g => `<${g.href ? `a href="${g.href}"` : 'div'} class="row">
+        <div><div class="name">${g.name}</div><div class="meta">${g.when}</div><div class="meta">${g.grid} · ${g.scope} · blueprint <span class="mono">${GARA.blueprint}</span></div></div>
+        <div class="seals">${g.seals}</div>
+      </${g.href ? 'a' : 'div'}>`).join('')}</div>
   </div>`;
 }
 
@@ -449,7 +484,7 @@ function stepCert(d) {
 // =====================================================================
 // switcher
 // =====================================================================
-const VARIANTS = { A: ['The teaser email', VariantA], D: ['The certificates · ↑↓ between them', VariantD] };
+const VARIANTS = { A: ['The teaser email', VariantA], I: ['Index of gare', VariantI], D: ['gara-1 certificates · ↑↓ between them', VariantD] };
 const keys = Object.keys(VARIANTS);
 const current = () => { const v = new URLSearchParams(location.search).get('variant'); return keys.includes(v) ? v : 'D'; };
 function go(v) { const p = new URLSearchParams(location.search); p.set('variant', v); if (v !== 'A') p.delete('noprose'); history.replaceState(null, '', '?' + p); render(); }
