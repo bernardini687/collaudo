@@ -8,6 +8,10 @@ An empirical benchmark of whether starter templates and agent workflows change t
 The project: an acceptance test of AI-built code, judged by a hidden suite no agent has seen. From the Italian for the formal testing of a finished work before it is accepted.
 _Avoid_: Spritebench, sprite-bench (working names only)
 
+**Mr. Collaudo**:
+The personal agent a gara is handed to: he oversees its cantieri through the night, gives each its collaudo, and signs the morning verdict. He never builds anything, so he stays independent of every impresa.
+_Avoid_: foreman, orchestrator, judge
+
 ### What every impresa receives
 
 **Blueprint**:
@@ -60,11 +64,19 @@ _Avoid_: restriction, policy, block
 One execution of an impresa from a clean start to its collaudo, on its own isolated machine with its own address.
 _Avoid_: trial, attempt, repetition
 
+**Starting commit**:
+A cantiere's first commit: its template as scaffolded plus the blueprint, before any work order. What the impresa built is everything since it.
+_Avoid_: base commit, initial commit
+
 **Gara** (pl. gare):
 Every cantiere of the grid of imprese and repetitions, started together and reported together.
 _Avoid_: run, batch, experiment
 
 ### Judging
+
+**Collaudo** (of a cantiere):
+The judging of one finished cantiere: starting its app under the start convention, running the hidden suite against it, and applying the shared checker. Mr. Collaudo performs it.
+_Avoid_: evaluation, scoring, grading
 
 **Hidden suite**:
 The black-box acceptance tests, written from the blueprint and never shown to any impresa, that judge a cantiere's running app over HTTP or in a browser. They judge every story the app's behaviour shows from outside, which leaves out only the repo's own tests.
@@ -81,3 +93,7 @@ _Avoid_: crashed, broken build, zero score
 **Stopped by usage limit**:
 The verdict on a cantiere whose work orders were not all attempted because the Claude seat's usage ran out during the gara. What it did build is still judged, but the verdict keeps it apart from a cantiere that finished its work orders.
 _Avoid_: failed, timed out, aborted
+
+**Stopped by infrastructure failure**:
+The verdict on a cantiere whose work orders were not all attempted because its machine failed twice during the gara. What it did build is still judged, but the verdict keeps it apart from a cantiere that finished its work orders and from one stopped by usage limit.
+_Avoid_: crashed, lost, aborted
