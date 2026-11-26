@@ -67,8 +67,12 @@ _Avoid_: run, batch, experiment
 ### Judging
 
 **Hidden suite**:
-The black-box acceptance tests, written from the blueprint and never shown to any impresa, that judge a cantiere's running app over HTTP or in a browser.
+The black-box acceptance tests, written from the blueprint and never shown to any impresa, that judge a cantiere's running app over HTTP or in a browser. They judge every story the app's behaviour shows from outside, which leaves out only the repo's own tests.
 _Avoid_: test suite, evals
+
+**Shared checker**:
+The checks applied alike to every cantiere's code, whatever its template, workflow or stack: the size of what the impresa added, whether the repo's own tests run and pass, and a fixed-rubric review of the code. It is reported beside the hidden suite, never folded into one score with it.
+_Avoid_: linter, quality gate, code review
 
 **Did not start**:
 The verdict on a cantiere whose app never answers under the start convention. Every hidden test counts as failed, but the verdict keeps it apart from an app that started and failed tests.
