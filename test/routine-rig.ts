@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { buildBundle } from "../src/build.ts";
 import { MAIN_SPRITE, parseGara } from "../src/gara.ts";
 import { parseState } from "../src/routine-state.ts";
+import { parsePhaseRecords } from "../src/runner.ts";
 import { buildRunner } from "../src/runner-build.ts";
 import {
   listWorkOrders,
@@ -26,6 +27,7 @@ import {
   rateLimit,
   result,
 } from "./harness.ts";
+import { isObj, isStrList } from "../src/workflow.ts";
 
 const workflowText = (name: string) => `
 name: ${name}
@@ -50,12 +52,50 @@ export const sh = async (cwd: string, ...cmd: string[]): Promise<string> => {
 export const readState = async (archiveDir: string) =>
   parseState(await readFile(join(archiveDir, "state.json"), "utf8"));
 
-/** How many sessions took a phase, as opposed to the probe's and the reviewer's. */
-export const phaseSessions = async (scriptPath: string): Promise<number> =>
+interface Call {
+  probe: boolean;
+  cwd: string;
+  args: string[];
+}
+
+const toCall = (line: string): Call => {
+  const parsed: unknown = JSON.parse(line);
+  if (
+    !isObj(parsed) ||
+    typeof parsed["probe"] !== "boolean" ||
+    typeof parsed["cwd"] !== "string" ||
+    !isStrList(parsed["args"])
+  ) {
+    throw new TypeError(`not a recorded call: ${line}`);
+  }
+  return { probe: parsed["probe"], cwd: parsed["cwd"], args: parsed["args"] };
+};
+
+/** Every fake `claude -p` session a gara started, in order. */
+export const readCalls = async (scriptPath: string): Promise<Call[]> =>
   (await readFile(`${scriptPath}.calls`, "utf8"))
     .trim()
     .split("\n")
-    .filter((line) => line.includes(`/cantiere"`)).length;
+    .map((line) => toCall(line));
+
+/** How many sessions took a phase, as opposed to the probe's and the reviewer's. */
+export const phaseSessions = async (scriptPath: string): Promise<number> =>
+  (await readCalls(scriptPath)).filter((c) => c.cwd.endsWith("/cantiere"))
+    .length;
+
+/** Each phase record of a cantiere as `phase:outcome`. */
+export const outcomes = async (
+  archiveDir: string,
+  id: string,
+): Promise<string[]> =>
+  parsePhaseRecords(
+    await readFile(join(archiveDir, "cantieri", id, "phases.jsonl"), "utf8"),
+  ).map((record) => `${record.phase}:${record.outcome}`);
+
+/** Whether a command a worker is asked to run starts the runner, for the work order named. */
+export const startsRunner = (cmd: string[], workOrder = "") =>
+  cmd.some((word) => word.includes("collaudo/runner.js")) &&
+  cmd.join(" ").includes(workOrder);
 
 export const readJson = async (path: string): Promise<unknown> =>
   JSON.parse(await readFile(path, "utf8"));
@@ -115,9 +155,12 @@ const isRecord = (v: unknown): v is CollaudoRecord =>
   "results" in v &&
   "stories" in v;
 
-export const record = async (archiveDir: string): Promise<CollaudoRecord> => {
+export const record = async (
+  archiveDir: string,
+  id = "gara-1-tmpl-b-1",
+): Promise<CollaudoRecord> => {
   const parsed = await readJson(
-    join(archiveDir, "cantieri", "gara-1-tmpl-b-1", "collaudo.json"),
+    join(archiveDir, "cantieri", id, "collaudo.json"),
   );
   if (!isRecord(parsed)) throw new Error("not a collaudo record");
   return parsed;

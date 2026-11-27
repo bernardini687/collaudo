@@ -79,6 +79,7 @@ describe("collaudo status", () => {
           work_order: "blueprint/work-orders/02-second.md",
           phase: 1,
           id: "d1",
+          deadline: "2026-11-28T03:00:00.000Z",
         },
         completed: [],
         wait: {

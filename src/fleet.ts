@@ -58,7 +58,7 @@ export class Unanswered extends Error {}
 /** What one call to a Sprite may take, unless it says otherwise. */
 export const CALL_MS = 60_000;
 
-/** Runs a bash script on a Sprite and returns its stdout; a timeout or a non-zero exit throws. */
+/** Runs a bash script on a Sprite and returns its stdout; a timeout is `Unanswered`, a non-zero exit throws. */
 export async function call(
   fleet: Fleet,
   sprite: string,
@@ -68,7 +68,7 @@ export async function call(
   const run = await fleet.exec(sprite, ["bash", "-c", script], {
     timeoutMs: limitMs,
   });
-  if (run.timedOut) throw new Error(`${sprite}: timed out: ${script}`);
+  if (run.timedOut) throw new Unanswered(`${sprite}: timed out: ${script}`);
   if (run.code !== 0) {
     throw new Error(`${sprite}: exit ${run.code}: ${script}\n${run.stderr}`);
   }
@@ -117,7 +117,7 @@ export function runHeadless(
   });
 }
 
-/** Reads a text file from a Sprite, or null when it isn't there. */
+/** Reads a text file from a Sprite, or null when it isn't there; a timeout is `Unanswered`. */
 export async function readText(
   fleet: Fleet,
   sprite: string,
@@ -128,6 +128,8 @@ export async function readText(
     ["bash", "-c", `cat ${JSON.stringify(path)}`],
     { timeoutMs: CALL_MS },
   );
-  if (run.timedOut) throw new Error(`${sprite}: timed out reading ${path}`);
+  if (run.timedOut) {
+    throw new Unanswered(`${sprite}: timed out reading ${path}`);
+  }
   return run.code === 0 ? run.stdout : null;
 }

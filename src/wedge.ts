@@ -67,3 +67,16 @@ export async function until<T>(
     await clock.sleep(pollMs);
   }
 }
+
+/** Makes a call to a worker until it gets through; like `until`, a worker that stays silent is wedged. */
+export async function retry(
+  sprite: string,
+  clock: Clock,
+  pollMs: number,
+  call: () => Promise<unknown>,
+): Promise<void> {
+  await until(sprite, clock, pollMs, undefined, async () => {
+    await call();
+    return true;
+  });
+}

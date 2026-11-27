@@ -1,7 +1,7 @@
 import type { DoneMarker } from "./runner.ts";
 import { parseReading, type Reading } from "./stream.ts";
 import type { Wait } from "./pacing.ts";
-import { isObj } from "./workflow.ts";
+import { isObj, isStrList } from "./workflow.ts";
 
 export type HandBackReason = NonNullable<DoneMarker["reason"]>;
 
@@ -21,15 +21,14 @@ interface Recovery {
 
 /** Where a cantiere is in the work order it is carrying out. */
 export interface Cursor {
-  work_order: string;
   /** The phase the next dispatch starts from. */
   from: number;
   /** How many dispatches of it have been made, so that no two share an id. */
   attempt: number;
   /** Whether a phase that hit the usage limit has had its second chance. */
   rerun: boolean;
-  /** When a wait on the seat's usage that a hand-back asked for is over, if one is in progress. */
-  resume_at?: string;
+  /** The wait on the seat's usage that a hand-back asked for, while it is in progress. */
+  wait?: Wait;
 }
 
 /** The routine's state file: what is in flight, what is done, and what it is waiting for. */
@@ -39,6 +38,8 @@ export interface RoutineState {
     work_order: string;
     phase: number;
     id: string;
+    /** When its done-marker is late enough that the worker is wedged. */
+    deadline: string;
   } | null;
   completed: { cantiere: string; work_order: string }[];
   /** What the routine is waiting for, and until when. */
@@ -57,8 +58,8 @@ export interface RoutineState {
   recoveries: Record<string, Recovery[]>;
   /** The cantieri whose workers are set up. */
   provisioned: string[];
-  /** The cantieri whose workers are being replaced. */
-  restoring: string[];
+  /** The cantiere whose worker is being replaced. */
+  restoring: string | null;
   /** For each cantiere, the first work order (by index) and phase not yet recorded. */
   next: Record<string, { work_order: number; phase: number }>;
   /** For each cantiere, the work order it is carrying out. */
@@ -78,7 +79,7 @@ export const emptyState = (): RoutineState => ({
   stopped: {},
   recoveries: {},
   provisioned: [],
-  restoring: [],
+  restoring: null,
   next: {},
   cursors: {},
   reading: {},
@@ -86,26 +87,25 @@ export const emptyState = (): RoutineState => ({
   error: null,
 });
 
-const strings = (v: unknown): string[] =>
-  Array.isArray(v) ? (v as unknown[]).filter((x) => typeof x === "string") : [];
+const parseWait = (v: unknown): Wait | undefined =>
+  isObj(v) && typeof v["reason"] === "string" && typeof v["until"] === "string"
+    ? { reason: v["reason"], until: v["until"] }
+    : undefined;
 
 function parseCursor(v: unknown): Cursor | undefined {
   if (
     !isObj(v) ||
-    typeof v["work_order"] !== "string" ||
     typeof v["from"] !== "number" ||
     typeof v["attempt"] !== "number"
   ) {
     return undefined;
   }
+  const wait = parseWait(v["wait"]);
   return {
-    work_order: v["work_order"],
     from: v["from"],
     attempt: v["attempt"],
     rerun: v["rerun"] === true,
-    ...(typeof v["resume_at"] === "string"
-      ? { resume_at: v["resume_at"] }
-      : {}),
+    ...(wait === undefined ? {} : { wait }),
   };
 }
 
@@ -119,13 +119,15 @@ export function parseState(text: string): RoutineState {
     typeof d["cantiere"] === "string" &&
     typeof d["work_order"] === "string" &&
     typeof d["phase"] === "number" &&
-    typeof d["id"] === "string"
+    typeof d["id"] === "string" &&
+    typeof d["deadline"] === "string"
   ) {
     state.dispatched = {
       cantiere: d["cantiere"],
       work_order: d["work_order"],
       phase: d["phase"],
       id: d["id"],
+      deadline: d["deadline"],
     };
   }
   if (Array.isArray(v["completed"])) {
@@ -142,14 +144,7 @@ export function parseState(text: string): RoutineState {
       }
     }
   }
-  const w = v["wait"];
-  if (
-    isObj(w) &&
-    typeof w["reason"] === "string" &&
-    typeof w["until"] === "string"
-  ) {
-    state.wait = { reason: w["reason"], until: w["until"] };
-  }
+  state.wait = parseWait(v["wait"]) ?? null;
   if (Array.isArray(v["waits"])) {
     for (const entry of v["waits"] as unknown[]) {
       if (
@@ -190,8 +185,8 @@ export function parseState(text: string): RoutineState {
       );
     }
   }
-  state.provisioned = strings(v["provisioned"]);
-  state.restoring = strings(v["restoring"]);
+  if (isStrList(v["provisioned"])) state.provisioned = v["provisioned"];
+  if (typeof v["restoring"] === "string") state.restoring = v["restoring"];
   const next = v["next"];
   if (isObj(next)) {
     for (const [id, at] of Object.entries(next)) {

@@ -1,23 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parsePhaseRecords } from "../src/runner.ts";
 import { verdict } from "../src/verdict.ts";
-import { phaseSessions, readState, sh, SPRITE, useRig } from "./routine-rig.ts";
+import {
+  outcomes,
+  phaseSessions,
+  readState,
+  sh,
+  SPRITE,
+  startsRunner,
+  useRig,
+} from "./routine-rig.ts";
 
 const rig = useRig();
 
 const ID = "gara-1-tmpl-b-1";
-
-const startsRunner = (cmd: string[], workOrder = "") =>
-  cmd.some((word) => word.includes("collaudo/runner.js")) &&
-  cmd.join(" ").includes(workOrder);
-
-/** Each phase record of a cantiere as `phase:outcome`. */
-const outcomes = async (archiveDir: string): Promise<string[]> =>
-  parsePhaseRecords(
-    await readFile(join(archiveDir, "cantieri", ID, "phases.jsonl"), "utf8"),
-  ).map((record) => `${record.phase}:${record.outcome}`);
 
 describe("a wedged worker", () => {
   test("is replaced by a fresh Sprite restored from the last bundle, and its work order is re-run once", async () => {
@@ -28,7 +24,10 @@ describe("a wedged worker", () => {
     fleet.wedgeWhen(SPRITE, startsRunner);
     await run();
 
-    expect(await outcomes(archiveDir)).toEqual(["implement:ok", "simplify:ok"]);
+    expect(await outcomes(archiveDir, ID)).toEqual([
+      "implement:ok",
+      "simplify:ok",
+    ]);
     expect(await phaseSessions(scriptPath)).toBe(2);
 
     const repo = join(fleet.home(SPRITE), "cantiere");
@@ -55,7 +54,7 @@ describe("a wedged worker", () => {
     fleet.wedgeWhen(SPRITE, (cmd) => startsRunner(cmd, "02-more"));
     await run();
 
-    expect(await outcomes(archiveDir)).toEqual([
+    expect(await outcomes(archiveDir, ID)).toEqual([
       "implement:ok",
       "simplify:ok",
       "implement:ok",
@@ -76,7 +75,7 @@ describe("a wedged worker", () => {
     fleet.wedgeWhen(SPRITE, (cmd) => startsRunner(cmd, "02-more"), 2);
     await run();
 
-    expect(await outcomes(archiveDir)).toEqual([
+    expect(await outcomes(archiveDir, ID)).toEqual([
       "implement:ok",
       "simplify:ok",
       "implement:not_run",
@@ -113,7 +112,10 @@ describe("a wedged worker", () => {
     fleet.wedgeWhen(SPRITE, (cmd) => cmd.join(" ").includes("collaudo-app"));
     await run();
 
-    expect(await outcomes(archiveDir)).toEqual(["implement:ok", "simplify:ok"]);
+    expect(await outcomes(archiveDir, ID)).toEqual([
+      "implement:ok",
+      "simplify:ok",
+    ]);
     expect(await sh(join(fleet.home(SPRITE), "cantiere"), "ls")).toContain(
       "b.txt",
     );

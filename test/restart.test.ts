@@ -5,12 +5,15 @@ import { join } from "node:path";
 import { parsePhaseRecords } from "../src/runner.ts";
 import { type FakeSession, init, rateLimit, result } from "./harness.ts";
 import { type FleetCall, killable } from "./fake-fleet.ts";
-import { isObj } from "../src/workflow.ts";
 import {
+  outcomes,
   phaseSessions,
   readJson,
   readState,
+  record,
   sh,
+  SPRITE,
+  startsRunner,
   useRig,
 } from "./routine-rig.ts";
 
@@ -27,11 +30,6 @@ const phase = (n: number): FakeSession => ({
 /** Enough sessions for every phase and every reviewer of the grid. */
 const sessions = Array.from({ length: 16 }, (_, n) => phase(n));
 
-const isCollaudo = (
-  v: unknown,
-): v is { started: boolean; stories: { state: string }[] } =>
-  isObj(v) && typeof v["started"] === "boolean" && Array.isArray(v["stories"]);
-
 /** Everything about a gara's archive that doesn't depend on when it ran. */
 const summary = async (archiveDir: string) => {
   const state = await readState(archiveDir);
@@ -40,8 +38,7 @@ const summary = async (archiveDir: string) => {
     const dir = join(archiveDir, "cantieri", id);
     const clone = join(await mkdtemp(join(tmpdir(), "restart-")), "repo");
     await sh(tmpdir(), "git", "clone", "-q", join(dir, "repo.bundle"), clone);
-    const collaudo = await readJson(join(dir, "collaudo.json"));
-    if (!isCollaudo(collaudo)) throw new Error("not a collaudo record");
+    const collaudo = await record(archiveDir, id);
     cantieri[id] = {
       phases: parsePhaseRecords(
         await readFile(join(dir, "phases.jsonl"), "utf8"),
@@ -72,7 +69,7 @@ describe("a routine killed and restarted mid-gara", () => {
   const killPoints: [string, (call: FleetCall) => boolean][] = [
     [
       "while a worker is at work, before it has written its done-marker",
-      nth(1, (call) => runs(call, "cat out/done.json")),
+      nth(1, (call) => runs(call, 'cat "out/done.json"')),
     ],
     [
       "between one work order and the next dispatch of a worker",
@@ -124,23 +121,19 @@ describe("a routine killed and restarted while a wedged worker is being replaced
       archive: true,
     });
     fleet.hang = (ms) => clock.sleep(ms);
-    fleet.wedgeWhen("collaudo-gara-1-tmpl-b-1", (cmd) =>
-      runs({ op: "exec", name: "", cmd }, "collaudo/runner.js"),
-    );
+    fleet.wedgeWhen(SPRITE, startsRunner);
     const doomed = killable(
       fleet,
       nth(1, (call) => call.op === "push" && call.remote === "restore.bundle"),
     );
     void run({ fleet: doomed.fleet });
     await doomed.killed;
-    expect((await readState(archiveDir)).restoring).toEqual([
-      "gara-1-tmpl-b-1",
-    ]);
+    expect((await readState(archiveDir)).restoring).toBe("gara-1-tmpl-b-1");
 
     await run();
 
     const state = await readState(archiveDir);
-    expect(state.restoring).toEqual([]);
+    expect(state.restoring).toBeNull();
     expect(state.recoveries["gara-1-tmpl-b-1"]).toHaveLength(1);
     expect(state.stopped).toEqual({});
     expect(await phaseSessions(scriptPath)).toBe(2);
@@ -184,14 +177,11 @@ describe("a routine killed and restarted during a wait for the seat's usage", ()
     expect(state.wait).toBeNull();
     const waited = clock.sleeps.find((ms) => ms > 3_600_000) ?? 0;
     expect(waited).toBeGreaterThan(7_000_000);
-    expect(
-      parsePhaseRecords(
-        await readFile(
-          join(archiveDir, "cantieri", "gara-1-tmpl-b-1", "phases.jsonl"),
-          "utf8",
-        ),
-      ).map((r) => `${r.phase}:${r.outcome}`),
-    ).toEqual(["implement:ok", "simplify:not_run", "simplify:ok"]);
+    expect(await outcomes(archiveDir, "gara-1-tmpl-b-1")).toEqual([
+      "implement:ok",
+      "simplify:not_run",
+      "simplify:ok",
+    ]);
     expect(await phaseSessions(scriptPath)).toBe(2);
   }, 60_000);
 });

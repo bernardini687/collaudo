@@ -15,6 +15,7 @@ import {
   call,
   CLAUDE_TOKEN,
   type Fleet,
+  readText,
   shellQuote,
   Unanswered,
 } from "./fleet.ts";
@@ -33,7 +34,7 @@ import { BASELINE_MESSAGE } from "./checker/size.ts";
 import { type Clock, collaudo } from "./collaudo.ts";
 import { type Mailer, sendVerdictEmail } from "./email.ts";
 import { isObj } from "./workflow.ts";
-import { reach, until, WEDGE_GRACE_MS, Wedged } from "./wedge.ts";
+import { reach, retry, until, WEDGE_GRACE_MS, Wedged } from "./wedge.ts";
 import {
   type Cursor,
   emptyState,
@@ -263,15 +264,17 @@ const ask = async (
   return run;
 };
 
+/** Archives the worker's repo as a bundle, once `prepare` has run on the worker. */
 async function bundleRepo(
   fleet: Fleet,
   sprite: string,
   recordDir: string,
+  prepare = "mkdir -p out",
 ): Promise<void> {
   await call(
     fleet,
     sprite,
-    'mkdir -p out && git -C cantiere bundle create "$HOME/out/repo.bundle" --all',
+    `${prepare} && git -C cantiere bundle create "$HOME/out/repo.bundle" --all`,
   );
   await fleet.pull(sprite, "out/repo.bundle", join(recordDir, "repo.bundle"));
 }
@@ -281,8 +284,12 @@ async function collect(
   sprite: string,
   recordDir: string,
 ): Promise<void> {
-  await call(fleet, sprite, "mkdir -p out/runs && touch out/phases.jsonl");
-  await bundleRepo(fleet, sprite, recordDir);
+  await bundleRepo(
+    fleet,
+    sprite,
+    recordDir,
+    "mkdir -p out/runs && touch out/phases.jsonl",
+  );
   await fleet.pull(sprite, "out/phases.jsonl", join(recordDir, "phases.jsonl"));
   await rm(join(recordDir, "transcripts"), { recursive: true, force: true });
   await fleet.pull(sprite, "out/runs", join(recordDir, "transcripts"));
@@ -382,12 +389,20 @@ async function dispatchOnce(
   const { fleet } = options;
   const { sprite } = site.cantiere;
   // A routine that restarts keeps the deadline the dead one set, so a wedge isn't found twice as late.
-  const resumedWait = state.dispatched?.id === id ? state.wait : null;
+  const deadline =
+    state.dispatched?.id === id
+      ? Date.parse(state.dispatched.deadline)
+      : clock.now() + site.timeoutMs + WEDGE_GRACE_MS;
   state.dispatched = {
     cantiere: site.cantiere.id,
     work_order: workOrder,
     phase: fromPhase,
     id,
+    deadline: new Date(deadline).toISOString(),
+  };
+  state.wait = {
+    reason: `awaiting the done-marker of ${id} from ${sprite}`,
+    until: state.dispatched.deadline,
   };
   await save();
   const dispatchFile = join(site.recordDir, "dispatch.json");
@@ -398,11 +413,7 @@ async function dispatchOnce(
     utilisation: pacer.reading,
   };
   await Bun.write(dispatchFile, JSON.stringify(dispatch));
-  const deadline =
-    resumedWait === null
-      ? clock.now() + site.timeoutMs + WEDGE_GRACE_MS
-      : Date.parse(resumedWait.until);
-  await until(sprite, clock, pollMs, undefined, async () => {
+  await retry(sprite, clock, pollMs, async () => {
     await reach(() =>
       fleet.push(sprite, dispatchFile, "collaudo/dispatch.json"),
     );
@@ -410,22 +421,15 @@ async function dispatchOnce(
     if (started.code !== 0) {
       throw new Error(`${sprite}: the runner would not start for ${id}`);
     }
-    return true;
   });
-  state.wait = {
-    reason: `awaiting the done-marker of ${id} from ${sprite}`,
-    until: new Date(deadline).toISOString(),
-  };
-  await save();
   const marker = await until(sprite, clock, pollMs, deadline, async () => {
-    const read = await ask(fleet, sprite, "cat out/done.json 2>/dev/null");
-    const found = read.code === 0 ? parseMarker(read.stdout) : undefined;
+    const text = await reach(() => readText(fleet, sprite, "out/done.json"));
+    const found = text === null ? undefined : parseMarker(text);
     return found?.dispatch === id ? found : null;
   });
-  await until(sprite, clock, pollMs, undefined, async () => {
-    await reach(() => collect(fleet, sprite, site.recordDir));
-    return true;
-  });
+  await retry(sprite, clock, pollMs, () =>
+    reach(() => collect(fleet, sprite, site.recordDir)),
+  );
   const last = (await readRecords(join(site.recordDir, "phases.jsonl"))).at(-1);
   if (last !== undefined) pacer.observe(readingOf(last));
   return marker;
@@ -439,37 +443,39 @@ const completedWedges = (state: RoutineState, site: Site): number =>
 /** Replaces a worker with a fresh Sprite from the archive; a crash midway is picked up on restart. */
 async function replaceWorker(course: Course, site: Site): Promise<void> {
   const { options, state, save } = course;
-  const id = site.cantiere.id;
-  if (!state.restoring.includes(id)) state.restoring.push(id);
+  state.restoring = site.cantiere.id;
   await save();
   await restoreWorker(options, site);
-  state.restoring = state.restoring.filter((r) => r !== id);
+  state.restoring = null;
   await save();
 }
 
 /**
- * Replaces a wedged worker and records the wedge. The work order is re-run only the first time;
- * false is a second wedge, which ends the cantiere.
+ * Records a wedge, of a work order or (when it is null) of the collaudo, and replaces the worker.
+ * Whether what wedged is given again is up to the caller.
  */
 async function recover(
   course: Course,
   site: Site,
-  workOrder: string,
-  wedge: Wedged,
-): Promise<boolean> {
+  workOrder: string | null,
+  found: string,
+): Promise<void> {
   const { state } = course;
-  const rerun = completedWedges(state, site) === 0;
-  const found = wedge.description;
+  let note: string;
+  if (workOrder === null) {
+    note = `worker wedged during the collaudo (${found}); replaced by a fresh Sprite restored from the final bundle, and the collaudo given again`;
+  } else if (completedWedges(state, site) === 0) {
+    note = `worker wedged (${found}); replaced by a fresh Sprite restored from the last archived bundle, and the work order re-run`;
+  } else {
+    note = `worker wedged again (${found}); the cantiere was stopped by infrastructure failure`;
+  }
   (state.recoveries[site.cantiere.id] ??= []).push({
-    work_order: workOrderNumber(workOrder),
-    note: rerun
-      ? `worker wedged (${found}); replaced by a fresh Sprite restored from the last archived bundle, and the work order re-run`
-      : `worker wedged again (${found}); the cantiere was stopped by infrastructure failure`,
+    work_order: workOrder === null ? null : workOrderNumber(workOrder),
+    note,
   });
   state.dispatched = null;
   state.wait = null;
   await replaceWorker(course, site);
-  return rerun;
 }
 
 type Ending = "finished" | "stopped" | "failed" | "ceiling";
@@ -498,24 +504,20 @@ async function carryOut(
   const { state, save, pacer } = course;
   const id = site.cantiere.id;
   const workOrder = course.workOrders[workOrderIndex] ?? "";
-  const existing = state.cursors[id];
-  const cursor: Cursor =
-    existing?.work_order === workOrder
-      ? existing
-      : { work_order: workOrder, from: 0, attempt: 0, rerun: false };
-  state.cursors[id] = cursor;
+  const cursor: Cursor = (state.cursors[id] ??= {
+    from: 0,
+    attempt: 0,
+    rerun: false,
+  });
   for (;;) {
     if (completedWedges(state, site) >= 2) return "failed";
     const inFlight = sameWorkOrder(state.dispatched, site, workOrder)
       ? state.dispatched
       : null;
     if (inFlight === null) {
-      if (cursor.resume_at !== undefined) {
-        await pacer.sit({
-          reason: `${id} waits for the seat's usage to reset`,
-          until: cursor.resume_at,
-        });
-        delete cursor.resume_at;
+      if (cursor.wait !== undefined) {
+        await pacer.sit(cursor.wait);
+        delete cursor.wait;
         await save();
       }
       if (pacer.weeklyCeilingReached()) return "ceiling";
@@ -533,8 +535,8 @@ async function carryOut(
       );
     } catch (error) {
       if (!(error instanceof Wedged)) throw error;
-      if (await recover(course, site, workOrder, error)) continue;
-      return "failed";
+      await recover(course, site, workOrder, error.description);
+      continue;
     }
     state.dispatched = null;
     state.wait = null;
@@ -565,16 +567,13 @@ async function carryOut(
         from: wait.from,
         until: wait.until,
       });
-      cursor.resume_at = wait.until;
+      cursor.wait = { reason: wait.reason, until: wait.until };
     }
     // One save for where the cantiere stands and what it waits for: a routine that dies between
     // them would otherwise dispatch again before the reset.
     await save();
     if (ceiling) return "ceiling";
     if (stop) return "stopped";
-    await pacer.sit(wait);
-    delete cursor.resume_at;
-    await save();
   }
 }
 
@@ -684,16 +683,11 @@ async function judge(course: Course, site: Site): Promise<void> {
       return;
     } catch (error) {
       const wedge = await wedgeBehind(course, site);
-      const earlier = state.recoveries[cantiere.id] ?? [];
-      if (wedge === undefined || earlier.some((r) => r.work_order === null)) {
-        throw error;
-      }
-      earlier.push({
-        work_order: null,
-        note: `worker wedged during the collaudo (${wedge}); replaced by a fresh Sprite restored from the final bundle, and the collaudo given again`,
-      });
-      state.recoveries[cantiere.id] = earlier;
-      await replaceWorker(course, site);
+      const recovered = (state.recoveries[cantiere.id] ?? []).some(
+        (r) => r.work_order === null,
+      );
+      if (wedge === undefined || recovered) throw error;
+      await recover(course, site, null, wedge);
     }
   }
 }
@@ -706,10 +700,9 @@ async function wedgeBehind(
   const { fleet } = course.options;
   const { sprite } = site.cantiere;
   try {
-    await until(sprite, course.clock, course.pollMs, undefined, async () => {
-      await ask(fleet, sprite, "true");
-      return true;
-    });
+    await retry(sprite, course.clock, course.pollMs, () =>
+      ask(fleet, sprite, "true"),
+    );
     return undefined;
   } catch (error) {
     if (error instanceof Wedged) return error.description;
@@ -812,11 +805,8 @@ async function drive(
     pacer,
     workOrders,
   };
-  for (const site of sites) {
-    if (state.restoring.includes(site.cantiere.id)) {
-      await replaceWorker(course, site);
-    }
-  }
+  const restoring = sites.find((s) => s.cantiere.id === state.restoring);
+  if (restoring !== undefined) await replaceWorker(course, restoring);
   await runRounds(course, sites, rounds);
 
   for (const site of sites) await judge(course, site);

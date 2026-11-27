@@ -65,7 +65,7 @@ describe("a local gara of one cantiere and one work order", () => {
       stopped: {},
       recoveries: {},
       provisioned: ["gara-1-tmpl-b-1"],
-      restoring: [],
+      restoring: null,
       next: { "gara-1-tmpl-b-1": { work_order: 1, phase: 0 } },
       cursors: {},
       reading: {

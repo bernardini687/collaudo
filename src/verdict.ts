@@ -95,6 +95,12 @@ export interface GaraVerdict {
   maxLines: number;
 }
 
+/** A wedge of a worker; its work order is null when the wedge was during the collaudo. */
+interface Recovery {
+  workOrder: number | null;
+  note: string;
+}
+
 interface Meta {
   collaudo: { commit: string; repo: string };
   startedAt: Date;
@@ -103,7 +109,7 @@ interface Meta {
   tornDown: boolean;
   workOrders: string[];
   stopped: Map<string, Cause>;
-  recoveries: Map<string, { workOrder: number | null; note: string }[]>;
+  recoveries: Map<string, Recovery[]>;
   urls: Map<string, string>;
 }
 
@@ -162,10 +168,7 @@ function parseMeta(raw: unknown): Meta {
       throw new Error(`archive: unknown stop cause for ${id}`);
     stopped.set(id, known);
   }
-  const recoveries = new Map<
-    string,
-    { workOrder: number | null; note: string }[]
-  >();
+  const recoveries = new Map<string, Recovery[]>();
   for (const [id, list] of Object.entries(
     obj(m["recoveries"] ?? {}, "recoveries"),
   )) {

@@ -1,8 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parsePhaseRecords } from "../src/runner.ts";
-import { isObj, isStrList } from "../src/workflow.ts";
 import { verdict } from "../src/verdict.ts";
 import {
   type FakeSession,
@@ -11,7 +8,14 @@ import {
   rejected,
   result,
 } from "./harness.ts";
-import { readJson, readState, useRig } from "./routine-rig.ts";
+import {
+  outcomes,
+  phaseSessions,
+  readCalls,
+  readJson,
+  readState,
+  useRig,
+} from "./routine-rig.ts";
 
 const rig = useRig();
 
@@ -78,41 +82,6 @@ const limited = (resetsAt: number): FakeSession => ({
     result("You've hit your limit", { is_error: true, subtype: "error" }),
   ],
 });
-
-interface Call {
-  probe: boolean;
-  cwd: string;
-  args: string[];
-}
-
-const toCall = (line: string): Call => {
-  const parsed: unknown = JSON.parse(line);
-  if (
-    !isObj(parsed) ||
-    typeof parsed["probe"] !== "boolean" ||
-    typeof parsed["cwd"] !== "string" ||
-    !isStrList(parsed["args"])
-  ) {
-    throw new TypeError(`not a recorded call: ${line}`);
-  }
-  return { probe: parsed["probe"], cwd: parsed["cwd"], args: parsed["args"] };
-};
-
-const readCalls = async (scriptPath: string): Promise<Call[]> =>
-  (await readFile(`${scriptPath}.calls`, "utf8"))
-    .trim()
-    .split("\n")
-    .map((line) => toCall(line));
-
-/** The sessions that took a phase, as opposed to the probe and the reviewer. */
-const phaseCalls = async (scriptPath: string): Promise<Call[]> =>
-  (await readCalls(scriptPath)).filter((c) => c.cwd.endsWith("/cantiere"));
-
-/** Each phase record of a cantiere as `phase:outcome`. */
-const outcomes = async (archiveDir: string, id: string): Promise<string[]> =>
-  parsePhaseRecords(
-    await readFile(join(archiveDir, "cantieri", id, "phases.jsonl"), "utf8"),
-  ).map((record) => `${record.phase}:${record.outcome}`);
 
 describe("the usage probe", () => {
   test("takes the first reading on the main Sprite, and every dispatch carries the latest one", async () => {
@@ -184,7 +153,7 @@ describe("pacing the shared seat", () => {
       "simplify:not_run",
       "simplify:ok",
     ]);
-    expect((await phaseCalls(scriptPath)).length).toBe(2);
+    expect(await phaseSessions(scriptPath)).toBe(2);
     const waited = clock.sleeps.find((ms) => ms > 3_600_000) ?? 0;
     expect(waited).toBeGreaterThan(7_200_000);
     expect(waited).toBeLessThanOrEqual(7_260_000);
@@ -214,7 +183,7 @@ describe("pacing the shared seat", () => {
     expect((await readState(archiveDir)).waits).toMatchObject([
       { reason: "usage_limit" },
     ]);
-    expect((await phaseCalls(scriptPath)).length).toBe(3);
+    expect(await phaseSessions(scriptPath)).toBe(3);
     // A stale done-marker must never answer the re-dispatch of the same phase.
     expect(
       await readJson(
@@ -239,7 +208,7 @@ describe("pacing the shared seat", () => {
       "implement:usage_limit",
       "simplify:not_run",
     ]);
-    expect((await phaseCalls(scriptPath)).length).toBe(2);
+    expect(await phaseSessions(scriptPath)).toBe(2);
     expect(await readJson(join(archiveDir, "gara.json"))).toMatchObject({
       stopped: { "gara-1-tmpl-b-1": "usage_limit" },
     });
@@ -281,7 +250,7 @@ describe("the weekly ceiling", () => {
       "bun-a-1:1",
       "bare-a-1:2",
     ]);
-    expect((await phaseCalls(scriptPath)).length).toBe(10);
+    expect(await phaseSessions(scriptPath)).toBe(10);
     const ids = ["bun-a", "bun-b", "bare-a", "bare-b"].map(
       (c) => `gara-1-${c}-1`,
     );
