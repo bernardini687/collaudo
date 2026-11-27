@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "fly-mcp": {
+      "type": "http",
+      "url": "https://mcp.fly.io"
+    }
+  }
+}
