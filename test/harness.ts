@@ -3,7 +3,9 @@ import { join } from "node:path";
 
 /** What one fake `claude -p` invocation does, in order: edit files, print events, then exit or hang with a child holding its output open. */
 export interface FakeSession {
-  edits?: { path: string; content: string }[];
+  edits?: { path: string; content: string; executable?: boolean }[];
+  /** A directory copied over the working tree, modes kept. */
+  layDown?: string;
   events?: unknown[];
   stderr?: string;
   exit?: number;
@@ -18,7 +20,7 @@ export interface FakeScript {
 }
 
 const FAKE_CLAUDE = `#!/usr/bin/env bun
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 
 const scriptPath = process.env.FAKE_CLAUDE_SCRIPT;
@@ -43,7 +45,9 @@ appendFileSync(scriptPath + ".calls", JSON.stringify({
 const session = script.sessions[n] ?? {};
 for (const edit of session.edits ?? []) {
   writeFileSync(edit.path, edit.content);
+  if (edit.executable) chmodSync(edit.path, 0o755);
 }
+if (session.layDown) cpSync(session.layDown, process.cwd(), { recursive: true });
 if (session.moveHead) {
   spawnSync("git", ["add", "-A"]);
   spawnSync("git", ["-c", "user.name=x", "-c", "user.email=x@x", "commit", "-q", "--allow-empty", "-m", "agent"]);

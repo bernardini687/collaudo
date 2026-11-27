@@ -1,5 +1,5 @@
 import { mkdir, readdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   type Cantiere,
   cantieri,
@@ -7,7 +7,7 @@ import {
   GaraError,
   type Template,
 } from "./gara.ts";
-import type { Fleet } from "./fleet.ts";
+import { CALL_MS, call, type Fleet } from "./fleet.ts";
 import {
   type Dispatch,
   type DoneMarker,
@@ -15,12 +15,8 @@ import {
   RUNNER_IDENTITY,
   timeoutMs,
 } from "./runner.ts";
+import { type Clock, collaudo } from "./collaudo.ts";
 import { isObj } from "./workflow.ts";
-
-interface Clock {
-  now(): number;
-  sleep(ms: number): Promise<void>;
-}
 
 export interface RoutineOptions {
   gara: Gara;
@@ -38,9 +34,12 @@ export interface RoutineOptions {
   templateHead?: (template: Template) => Promise<string | undefined>;
   clock?: Clock;
   pollMs?: number;
+  /** Where the apps are served; 8080 under the start convention. */
+  appPort?: number;
+  /** How often `/` is polled while an app starts. */
+  startPollMs?: number;
 }
 
-const CALL_MS = 60_000;
 const SCAFFOLD_MS = 600_000;
 const WEDGE_GRACE_MS = 15 * 60_000;
 
@@ -67,22 +66,6 @@ async function githubHead(template: Template): Promise<string | undefined> {
   } catch {
     return undefined;
   }
-}
-
-async function call(
-  fleet: Fleet,
-  sprite: string,
-  script: string,
-  limitMs = CALL_MS,
-): Promise<string> {
-  const run = await fleet.exec(sprite, ["bash", "-c", script], {
-    timeoutMs: limitMs,
-  });
-  if (run.timedOut) throw new Error(`${sprite}: timed out: ${script}`);
-  if (run.code !== 0) {
-    throw new Error(`${sprite}: exit ${run.code}: ${script}\n${run.stderr}`);
-  }
-  return run.stdout;
 }
 
 const TOOLS = ["bun", "node", "npm", "python3", "git", "claude"];
@@ -161,6 +144,10 @@ async function listWorkOrders(options: RoutineOptions): Promise<string[]> {
     (f) => `blueprint/work-orders/${f}`,
   );
 }
+
+/** The leading number of a work order's file name. */
+const workOrderNumber = (path: string): number =>
+  Number(/^\d+/u.exec(basename(path))?.[0]);
 
 /** What the phases of a bundle may take at most. */
 async function phaseTimeouts(bundle: string): Promise<number> {
@@ -331,5 +318,21 @@ export async function runGara(options: RoutineOptions): Promise<void> {
       state.dispatched = null;
       await save();
     }
+  }
+
+  const attemptedWorkOrders = new Set(
+    workOrders.map((w) => workOrderNumber(w)),
+  );
+  for (const { cantiere, recordDir } of sites) {
+    if (await Bun.file(join(recordDir, "collaudo.json")).exists()) continue;
+    await collaudo({
+      fleet,
+      clock,
+      sprite: cantiere.sprite,
+      recordDir,
+      attemptedWorkOrders,
+      port: options.appPort ?? 8080,
+      startPollMs: options.startPollMs ?? 1000,
+    });
   }
 }

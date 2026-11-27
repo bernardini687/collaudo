@@ -34,6 +34,16 @@ export class FakeFleet implements Fleet {
     return sprite;
   }
 
+  /** The environment of a process on a Sprite: the fake's own PATH comes first. */
+  #envWith(extra: Record<string, string>): Record<string, string | undefined> {
+    return {
+      ...process.env,
+      ...this.#env,
+      PATH: `${this.#env["PATH"] ?? ""}:${process.env["PATH"] ?? ""}`,
+      ...extra,
+    };
+  }
+
   home(name: string): string {
     return this.#sprite(name).home;
   }
@@ -95,12 +105,7 @@ export class FakeFleet implements Fleet {
     sprite.lastWarmingAt = new Date();
     const proc = Bun.spawn(cmd, {
       cwd: sprite.home,
-      env: {
-        ...process.env,
-        ...this.#env,
-        HOME: sprite.home,
-        PATH: `${this.#env["PATH"] ?? ""}:${process.env["PATH"] ?? ""}`,
-      },
+      env: this.#envWith({ HOME: sprite.home }),
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
@@ -152,7 +157,7 @@ export class FakeFleet implements Fleet {
     const sprite = this.#sprite(name);
     const proc = Bun.spawn([service.cmd, ...service.args], {
       cwd: sprite.home,
-      env: { ...process.env, ...this.#env, PORT: String(service.port) },
+      env: this.#envWith({ PORT: String(service.port) }),
       stdin: "ignore",
       stdout: "ignore",
       stderr: "ignore",
@@ -181,6 +186,13 @@ export class FakeFleet implements Fleet {
   /** The URL without credentials, for checking what a visitor would see. */
   urlOf(name: string): string {
     return `http://127.0.0.1:${this.#sprite(name).server.port}`;
+  }
+
+  access(name: string): Promise<{ url: string; token: string }> {
+    return Promise.resolve({
+      url: this.urlOf(name),
+      token: this.#sprite(name).token,
+    });
   }
 
   liveness(name: string): Promise<{ lastWarmingAt: Date | undefined }> {

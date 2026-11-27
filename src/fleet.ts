@@ -43,7 +43,29 @@ export interface Fleet {
     path: string,
     options: { timeoutMs: number },
   ): Promise<FetchResult>;
+  /** Where a Sprite is reached from outside, and the bearer token that opens it. */
+  access(name: string): Promise<{ url: string; token: string }>;
   /** When the Sprite was last warm; liveness is never read from a single status. */
   liveness(name: string): Promise<{ lastWarmingAt: Date | undefined }>;
   destroy(name: string): Promise<void>;
+}
+
+/** What one call to a Sprite may take, unless it says otherwise. */
+export const CALL_MS = 60_000;
+
+/** Runs a bash script on a Sprite and returns its stdout; a timeout or a non-zero exit throws. */
+export async function call(
+  fleet: Fleet,
+  sprite: string,
+  script: string,
+  limitMs = CALL_MS,
+): Promise<string> {
+  const run = await fleet.exec(sprite, ["bash", "-c", script], {
+    timeoutMs: limitMs,
+  });
+  if (run.timedOut) throw new Error(`${sprite}: timed out: ${script}`);
+  if (run.code !== 0) {
+    throw new Error(`${sprite}: exit ${run.code}: ${script}\n${run.stderr}`);
+  }
+  return run.stdout;
 }
