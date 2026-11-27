@@ -1,0 +1,14 @@
+name: tracer
+blueprint: kanban@kanban-v1
+templates:
+  - {
+      name: bun-backend,
+      scaffold: "bun create bernardini687/bun-backend-template .",
+    }
+workflows: [workflows/implement-simplify-review.yaml]
+repetitions: 1
+work_orders: 1
+foreword: |
+  Tracer bullet: one work order, run to prove the pipeline on real Sprites. Not a result.
+notes: |
+  Bun backend template with the implement, simplify, review workflow, limited to WO1.
