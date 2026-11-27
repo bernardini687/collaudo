@@ -76,7 +76,7 @@ interface ManifestPhase {
 }
 
 /** Utilisation, as a fraction, at which no new phase starts. */
-export const GATE = 0.9;
+const GATE = 0.9;
 const KILL_AFTER_MS = 30_000;
 export const RUNNER_IDENTITY = [
   "-c",
@@ -187,6 +187,10 @@ const usage = (reading: Reading, first: number | null) => {
         }),
   };
 };
+
+/** A phase record's `harness_version`, from what `claude --version` prints. */
+export const harnessVersion = (versionLine: string): string =>
+  versionLine.trim().split(" ")[0] ?? "";
 
 /** A phase that never ran: nothing changed, so the repo is where it was. */
 export const notRunRecord = (
@@ -306,7 +310,8 @@ function parseDispatch(text: string): Dispatch {
   };
 }
 
-async function readRecords(file: string): Promise<PhaseRecord[]> {
+/** The phase records in a `phases.jsonl`; none when it doesn't exist yet. */
+export async function readRecords(file: string): Promise<PhaseRecord[]> {
   return parsePhaseRecords(
     await Bun.file(file)
       .text()
@@ -360,9 +365,9 @@ async function runPhases(options: RunnerOptions): Promise<DoneMarker> {
     const phase = phases[index];
     if (phase === undefined) break;
     const start = head;
-    const version =
-      (await exec(["claude", "--version"], repo)).stdout.trim().split(" ")[0] ??
-      "";
+    const version = harnessVersion(
+      (await exec(["claude", "--version"], repo)).stdout,
+    );
     const fiveBefore = reading.five_hour?.utilization ?? null;
 
     const closed = closedWindows(reading);

@@ -1,8 +1,8 @@
 import type { Clock } from "./collaudo.ts";
-import { call, type Fleet } from "./fleet.ts";
+import { type Fleet, runHeadless } from "./fleet.ts";
 import { MAIN_SPRITE } from "./gara.ts";
-import { GATE, type PhaseRecord } from "./runner.ts";
-import { type Reading, summarise } from "./stream.ts";
+import { closedWindows, type PhaseRecord } from "./runner.ts";
+import { type Reading, summarise, type Window } from "./stream.ts";
 
 const WINDOW_MS = 5 * 3_600_000;
 
@@ -23,42 +23,34 @@ const PROBE_MS = 5 * 60_000;
 
 /** A tiny Haiku session on the main Sprite, whose rate-limit events give the first reading. */
 export async function probe(fleet: Fleet): Promise<Reading> {
-  await call(fleet, MAIN_SPRITE, "mkdir -p probe-config");
-  const run = await fleet.exec(
-    MAIN_SPRITE,
-    [
-      "bash",
-      "-c",
-      `CLAUDE_CONFIG_DIR="$HOME/probe-config" CLAUDE_CODE_OAUTH_TOKEN="$(cat "$HOME/secrets/claude-token")" ` +
-        `claude -p "Reply with the word ok." --output-format stream-json --verbose --model ${PROBE_MODEL}`,
-    ],
-    { timeoutMs: PROBE_MS },
-  );
+  const run = await runHeadless(fleet, MAIN_SPRITE, {
+    configDir: "probe-config",
+    prompt: { text: "Reply with the word ok." },
+    model: PROBE_MODEL,
+    timeoutMs: PROBE_MS,
+  });
   return summarise(run.stdout).readings;
 }
 
+const windowOf = (
+  utilization: number | null,
+  resetsAt: string | undefined,
+): Window | undefined =>
+  utilization === null
+    ? undefined
+    : {
+        utilization,
+        ...(resetsAt === undefined ? {} : { resets_at: resetsAt }),
+      };
+
 /** What a phase record says the seat's windows were when the phase ended. */
 export function readingOf(record: PhaseRecord): Reading {
-  const reading: Reading = {};
-  const five = record.five_hour.last;
-  if (five !== null) {
-    reading.five_hour = {
-      utilization: five,
-      ...(record.resets?.five_hour === undefined
-        ? {}
-        : { resets_at: record.resets.five_hour }),
-    };
-  }
-  const seven = record.seven_day_last;
-  if (seven !== null) {
-    reading.seven_day = {
-      utilization: seven,
-      ...(record.resets?.seven_day === undefined
-        ? {}
-        : { resets_at: record.resets.seven_day }),
-    };
-  }
-  return reading;
+  const five = windowOf(record.five_hour.last, record.resets?.five_hour);
+  const seven = windowOf(record.seven_day_last, record.resets?.seven_day);
+  return {
+    ...(five === undefined ? {} : { five_hour: five }),
+    ...(seven === undefined ? {} : { seven_day: seven }),
+  };
 }
 
 /** What the shared checker's reviewer needs of the seat. */
@@ -87,7 +79,8 @@ export class Pacer implements Gate {
   }
 
   weeklyCeilingReached(): boolean {
-    return (this.reading.seven_day?.utilization ?? 0) >= GATE;
+    const { seven_day } = this.reading;
+    return seven_day !== undefined && closedWindows({ seven_day }).length > 0;
   }
 
   /** How long until the instant, or a whole window when it isn't known. */
@@ -115,7 +108,9 @@ export class Pacer implements Gate {
 
   async openFiveHour(): Promise<void> {
     const five = this.reading.five_hour;
-    if (five === undefined || five.utilization < GATE) return;
+    if (five === undefined || closedWindows({ five_hour: five }).length === 0) {
+      return;
+    }
     await this.waitForReset(five.resets_at, "the five-hour gate is closed");
   }
 }

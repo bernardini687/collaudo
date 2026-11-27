@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { runChecker } from "./checker/index.ts";
-import { call, type Fleet } from "./fleet.ts";
+import { call, CLAUDE_TOKEN, type Fleet } from "./fleet.ts";
 import { MAIN_SPRITE } from "./gara.ts";
 import type { Gate } from "./pacing.ts";
 import { foldGrid, type TestResult } from "./suite/fold.ts";
@@ -21,7 +21,7 @@ export interface CollaudoOptions {
   attemptedWorkOrders: ReadonlySet<number>;
   port: number;
   startPollMs: number;
-  gate?: Gate;
+  gate: Gate;
 }
 
 /** Runs the hidden suite on the main Sprite; the URL and flags follow it. */
@@ -124,7 +124,7 @@ export async function collaudo(options: CollaudoOptions): Promise<void> {
     fleet,
     sprite,
     recordDir: options.recordDir,
-    ...(options.gate === undefined ? {} : { gate: options.gate }),
+    gate: options.gate,
   });
   await Bun.write(
     join(options.recordDir, "collaudo.json"),
@@ -141,6 +141,6 @@ export async function collaudo(options: CollaudoOptions): Promise<void> {
       2,
     )}\n`,
   );
-  await call(fleet, sprite, "rm -f secrets/claude-token");
+  await call(fleet, sprite, `rm -f ${CLAUDE_TOKEN}`);
   await fleet.setUrlAuth(sprite, "public");
 }

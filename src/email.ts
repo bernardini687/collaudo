@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { call, type Fleet } from "./fleet.ts";
+import { call, type Fleet, runHeadless } from "./fleet.ts";
 import { MAIN_SPRITE } from "./gara.ts";
 import { esc } from "./html.ts";
 import { garaHref } from "./pages.ts";
@@ -174,18 +174,15 @@ async function closingNote(
       call(fleet, MAIN_SPRITE, CLOSING_CLEAN_UP),
     ]);
     await fleet.push(MAIN_SPRITE, local, "closing-meta");
-    const run = await fleet.exec(
-      MAIN_SPRITE,
-      [
-        "bash",
-        "-c",
-        `mkdir -p closing-config && CLAUDE_CONFIG_DIR="$HOME/closing-config" CLAUDE_CODE_OAUTH_TOKEN="$(cat "$HOME/secrets/claude-token")" ` +
-          `claude -p "$(cat "$HOME/closing-meta/prompt.md")" --output-format stream-json --verbose ` +
-          `--model ${CLOSING_MODEL} --effort low --tools "" ` +
-          `--append-system-prompt-file "$HOME/closing-meta/persona.md"`,
-      ],
-      { timeoutMs: CLOSING_MS },
-    );
+    const run = await runHeadless(fleet, MAIN_SPRITE, {
+      configDir: "closing-config",
+      prompt: { file: "closing-meta/prompt.md" },
+      model: CLOSING_MODEL,
+      flags:
+        '--effort low --tools "" ' +
+        '--append-system-prompt-file "$HOME/closing-meta/persona.md"',
+      timeoutMs: CLOSING_MS,
+    });
     const session = summarise(run.stdout);
     const note = session.summary.trim();
     return classify(session, run) === "ok" && note !== "" ? note : null;

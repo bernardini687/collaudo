@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import type { PhaseRecord } from "./runner.ts";
 import { isObj, isStrList } from "./workflow.ts";
 
 export const SPRITE_PREFIX = "collaudo-";
@@ -21,6 +22,14 @@ export function scaffoldRepo(template: Template): string | undefined {
 /** The leading number of a work order's file name. */
 export const workOrderNumber = (path: string): number =>
   Number(/^\d+/u.exec(basename(path))?.[0]);
+
+/** The work orders a cantiere attempted: those with a phase that ran. */
+export const attemptedWorkOrders = (records: PhaseRecord[]): Set<number> =>
+  new Set(
+    records
+      .filter((r) => r.outcome !== "not_run")
+      .map((r) => workOrderNumber(r.work_order)),
+  );
 
 export interface Gara {
   name: string;

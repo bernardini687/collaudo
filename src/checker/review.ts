@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { call, type ExecResult, type Fleet } from "../fleet.ts";
+import { call, type ExecResult, type Fleet, runHeadless } from "../fleet.ts";
 import type { Gate } from "../pacing.ts";
 import { summarise } from "../stream.ts";
 import { isObj } from "../workflow.ts";
@@ -129,7 +129,7 @@ export async function review(
   await call(
     fleet,
     sprite,
-    `${CLEAN_UP} && git clone -q cantiere review && rm -rf review/.git && mkdir review-config && ` +
+    `${CLEAN_UP} && git clone -q cantiere review && rm -rf review/.git && ` +
       "{ find review/blueprint -mindepth 1 ! -name spec.md -delete 2>/dev/null || true; }",
   );
   const local = await mkdtemp(join(tmpdir(), "review-"));
@@ -148,19 +148,17 @@ export async function review(
   }
   let run: ExecResult;
   try {
-    run = await fleet.exec(
-      sprite,
-      [
-        "bash",
-        "-c",
-        `cd review && CLAUDE_CONFIG_DIR="$HOME/review-config" CLAUDE_CODE_OAUTH_TOKEN="$(cat "$HOME/secrets/claude-token")" ` +
-          `claude -p "$(cat "$HOME/review-meta/prompt.md")" --output-format stream-json --verbose ` +
-          `--model ${REVIEW_MODEL} --effort ${REVIEW_EFFORT} ` +
-          `--append-system-prompt-file "$HOME/review-meta/steering.md" ` +
-          `--settings "$HOME/review-meta/settings.json" --permission-mode bypassPermissions`,
-      ],
-      { timeoutMs: REVIEW_MS },
-    );
+    run = await runHeadless(fleet, sprite, {
+      configDir: "review-config",
+      prompt: { file: "review-meta/prompt.md" },
+      model: REVIEW_MODEL,
+      flags:
+        `--effort ${REVIEW_EFFORT} ` +
+        `--append-system-prompt-file "$HOME/review-meta/steering.md" ` +
+        `--settings "$HOME/review-meta/settings.json" --permission-mode bypassPermissions`,
+      cwd: "review",
+      timeoutMs: REVIEW_MS,
+    });
   } finally {
     await call(fleet, sprite, CLEAN_UP);
   }

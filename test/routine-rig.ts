@@ -12,7 +12,11 @@ import { join } from "node:path";
 import { buildBundle } from "../src/build.ts";
 import { MAIN_SPRITE, parseGara } from "../src/gara.ts";
 import { buildRunner } from "../src/runner-build.ts";
-import { runGara, type RoutineOptions } from "../src/routine.ts";
+import {
+  listWorkOrders,
+  runGara,
+  type RoutineOptions,
+} from "../src/routine.ts";
 import { FakeFleet } from "./fake-fleet.ts";
 import {
   type FakeSession,
@@ -235,12 +239,7 @@ work_orders: ${workOrders}
           ended_at: null,
           weekly_usage: null,
           torn_down: false,
-          work_orders: [
-            "blueprint/work-orders/01-first.md",
-            ...[2, 3, 4, 5, 6]
-              .slice(0, Math.max(0, Number(workOrders) - 1))
-              .map((n) => `blueprint/work-orders/0${n}-more.md`),
-          ],
+          work_orders: await listWorkOrders(blueprintDir, gara.workOrders),
         }),
       );
     }

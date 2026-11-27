@@ -72,6 +72,47 @@ export async function call(
   return run.stdout;
 }
 
+/** Where a Sprite keeps the Claude token, relative to its home. */
+export const CLAUDE_TOKEN = "secrets/claude-token";
+
+/** A headless `claude -p` session on a Sprite. Paths are relative to the Sprite's home. */
+export interface HeadlessSession {
+  /** The session's own config directory, made when missing. */
+  configDir: string;
+  /** The prompt itself, or a file on the Sprite that holds it. */
+  prompt: { text: string } | { file: string };
+  model: string;
+  /** Further flags, as shell words; `$HOME` is the Sprite's home. */
+  flags?: string;
+  cwd?: string;
+  timeoutMs: number;
+}
+
+const shellQuote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
+
+/** Runs the session with its events streamed as JSON on stdout. A failed session is returned. */
+export function runHeadless(
+  fleet: Fleet,
+  sprite: string,
+  session: HeadlessSession,
+): Promise<ExecResult> {
+  const { configDir, prompt, model, flags, cwd } = session;
+  const promptWord =
+    "text" in prompt
+      ? shellQuote(prompt.text)
+      : `"$(cat "$HOME/${prompt.file}")"`;
+  const script = [
+    `mkdir -p "$HOME/${configDir}"`,
+    ...(cwd === undefined ? [] : [`cd "$HOME/${cwd}"`]),
+    `CLAUDE_CONFIG_DIR="$HOME/${configDir}" CLAUDE_CODE_OAUTH_TOKEN="$(cat "$HOME/${CLAUDE_TOKEN}")" ` +
+      `claude -p ${promptWord} --output-format stream-json --verbose --model ${model}` +
+      (flags === undefined ? "" : ` ${flags}`),
+  ].join(" && ");
+  return fleet.exec(sprite, ["bash", "-c", script], {
+    timeoutMs: session.timeoutMs,
+  });
+}
+
 /** Reads a text file from a Sprite, or null when it isn't there. */
 export async function readText(
   fleet: Fleet,

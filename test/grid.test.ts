@@ -37,16 +37,15 @@ const phase = (
 const phases = (count: number): FakeSession[] =>
   Array.from({ length: count }, (_, n) => phase(n));
 
+const readState = async (archiveDir: string) =>
+  parseState(await readFile(join(archiveDir, "state.json"), "utf8"));
+
 /** Each finished work order as `cantiere:work-order-number`, in the order they finished. */
-const completed = async (archiveDir: string): Promise<string[]> => {
-  const state = parseState(
-    await readFile(join(archiveDir, "state.json"), "utf8"),
-  );
-  return state.completed.map(
+const completed = async (archiveDir: string): Promise<string[]> =>
+  (await readState(archiveDir)).completed.map(
     (c) =>
       `${c.cantiere.replace("gara-1-", "")}:${Number(/\/(\d+)-/u.exec(c.work_order)?.[1])}`,
   );
-};
 
 describe("the order of a full grid", () => {
   test("goes round-robin by work order, one place further along each round, one phase at a time", async () => {
@@ -194,9 +193,9 @@ describe("pacing the shared seat", () => {
     expect(waited).toBeGreaterThan(7_200_000);
     expect(waited).toBeLessThanOrEqual(7_260_000);
     expect(busyDuringWait).toBe(false);
-    expect(
-      parseState(await readFile(join(archiveDir, "state.json"), "utf8")).waits,
-    ).toMatchObject([{ reason: "paused_for_headroom" }]);
+    expect((await readState(archiveDir)).waits).toMatchObject([
+      { reason: "paused_for_headroom" },
+    ]);
   }, 60_000);
 
   test("re-runs a phase that hit the usage limit once, after the reset, rolled back and recorded", async () => {
@@ -216,9 +215,9 @@ describe("pacing the shared seat", () => {
       ).exists(),
     ).toBe(false);
     expect(clock.sleeps.some((ms) => ms > 3_600_000)).toBe(true);
-    expect(
-      parseState(await readFile(join(archiveDir, "state.json"), "utf8")).waits,
-    ).toMatchObject([{ reason: "usage_limit" }]);
+    expect((await readState(archiveDir)).waits).toMatchObject([
+      { reason: "usage_limit" },
+    ]);
     expect((await phaseCalls(scriptPath)).length).toBe(3);
     // A stale done-marker must never answer the re-dispatch of the same phase.
     expect(
@@ -263,9 +262,7 @@ describe("pacing the shared seat", () => {
       "implement:ok",
       "simplify:not_run",
     ]);
-    const state = parseState(
-      await readFile(join(archiveDir, "state.json"), "utf8"),
-    );
+    const state = await readState(archiveDir);
     expect(state.waits).toEqual([]);
     expect(state.stopped).toEqual({ "gara-1-tmpl-b-1": "usage_limit" });
   }, 60_000);

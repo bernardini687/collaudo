@@ -2,6 +2,7 @@ import { readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { CheckerRecord } from "./checker/index.ts";
 import {
+  attemptedWorkOrders,
   type Cantiere,
   cantieri,
   type Gara,
@@ -312,10 +313,7 @@ async function certificate(
 
   const incidents: string[] = [];
   const incidentOrders = new Set<number>();
-  const attempted = new Set<number>();
-  for (const p of phases) {
-    if (p.outcome !== "not_run") attempted.add(workOrderNumber(p.work_order));
-  }
+  const attempted = attemptedWorkOrders(phases);
   for (const p of phases) {
     const wo = workOrderNumber(p.work_order);
     if (!attempted.has(wo)) continue;
@@ -434,13 +432,13 @@ async function runOrder(dir: string): Promise<string[]> {
 
 /** Everything a visitor sees about one gara, as a pure function of its archive directory. */
 export async function verdict(dir: string): Promise<GaraVerdict> {
-  const [yaml, json] = await Promise.all([
+  const [yaml, json, order] = await Promise.all([
     Bun.file(join(dir, "gara.yaml")).text(),
     readJson(join(dir, "gara.json")),
+    runOrder(dir),
   ]);
   const gara = parseGara(yaml);
   const meta = parseMeta(json);
-  const order = await runOrder(dir);
   const position = (id: string) => {
     const at = order.indexOf(id);
     return at === -1 ? order.length : at;
