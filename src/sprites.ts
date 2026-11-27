@@ -20,7 +20,7 @@ import { run as runLocal } from "./repo.ts";
 export interface SpritesApi {
   createSprite(
     name: string,
-    options: { labels: string[]; waitForCapacity: boolean },
+    options: { labels?: string[]; waitForCapacity: boolean },
   ): Promise<unknown>;
   sprite(name: string): {
     execFile(
@@ -235,7 +235,10 @@ export function spritesFleet(options: SpritesFleetOptions): Fleet {
         throw new Error(`${name} must not carry the ${MAIN_SPRITE} label`);
       }
       await limited(`creating ${name}`, CREATE_MS, () =>
-        client.createSprite(name, { labels, waitForCapacity: true }),
+        client.createSprite(name, {
+          ...(labels.length > 0 && { labels }),
+          waitForCapacity: true,
+        }),
       );
     },
 

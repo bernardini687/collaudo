@@ -92,7 +92,9 @@ function fakeSdk(home: string) {
   const known = new Set<string>();
   const api: SpritesApi = {
     createSprite(name, options) {
-      calls.push(`create ${name} ${options.labels.join(",")}`);
+      calls.push(
+        `create ${name} ${"labels" in options ? (options.labels ?? []).join(",") : "no labels field"}`,
+      );
       known.add(name);
       return Promise.resolve({});
     },
@@ -149,6 +151,11 @@ describe("names", () => {
       expect(await failure(attempt)).toMatch(/collaudo-/u);
     }
     expect(sdk.calls).toEqual([]);
+  });
+
+  test("a worker is created without a labels field, which a restricted org token is refused even when empty", async () => {
+    await fleet().create("collaudo-g-t-w-1", []);
+    expect(sdk.calls).toEqual(["create collaudo-g-t-w-1 no labels field"]);
   });
 
   test("only the main Sprite carries the collaudo-main label", async () => {
