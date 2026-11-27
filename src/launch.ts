@@ -35,6 +35,12 @@ export interface LaunchOptions {
 const SNAPSHOT_PATHS = ["src", "base", "assets", "package.json", "bun.lock"];
 const PAGES_PORT = 8080;
 const INSTALL_MS = 300_000;
+const SCC_URL =
+  "https://github.com/boyter/scc/releases/download/v4.1.0/scc_Linux_x86_64.tar.gz";
+
+/** The size count and the hidden suite run on the main Sprite: it needs `scc` and Chromium. */
+const provisionTools = (snapshot: string) =>
+  `mkdir -p bin && (command -v scc >/dev/null || curl -fsSL ${SCC_URL} | tar -xz -C bin scc) && cd ${snapshot} && bunx playwright install --with-deps chromium`;
 
 const writeJson = (path: string, value: unknown) =>
   Bun.write(path, `${JSON.stringify(value, null, 2)}\n`);
@@ -149,6 +155,8 @@ export async function launch(options: LaunchOptions): Promise<{
           MAIN_SPRITE,
           `cd ${snapshot} && bun install --frozen-lockfile --production`,
           INSTALL_MS,
+        ).then(() =>
+          call(fleet, MAIN_SPRITE, provisionTools(snapshot), INSTALL_MS),
         ),
         call(fleet, MAIN_SPRITE, "mkdir -p secrets && chmod 700 secrets").then(
           () =>

@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { hashDir } from "../src/hash.ts";
 import { launch, type LaunchOptions } from "../src/launch.ts";
 import { MAIN_SPRITE } from "../src/gara.ts";
+import type { ExecOptions, ExecResult } from "../src/fleet.ts";
 import { FakeFleet } from "./fake-fleet.ts";
 import { failure } from "./harness.ts";
 
@@ -45,6 +46,27 @@ class RecordingFleet extends FakeFleet {
     sprite: string;
     service: { name: string; args: string[]; port?: number | undefined };
   }[] = [];
+
+  /** The tool installs reach the internet: they are recorded, not run. */
+  readonly installs: string[] = [];
+
+  override exec(
+    name: string,
+    cmd: string[],
+    options: ExecOptions,
+  ): Promise<ExecResult> {
+    const script = cmd.join(" ");
+    if (script.includes("playwright install")) {
+      this.installs.push(script);
+      return Promise.resolve({
+        code: 0,
+        stdout: "",
+        stderr: "",
+        timedOut: false,
+      });
+    }
+    return super.exec(name, cmd, options);
+  }
 
   override async create(name: string, labels: string[]): Promise<void> {
     await super.create(name, labels);
@@ -294,6 +316,14 @@ describe("the snapshot and the secrets", () => {
     expect(fleet.created).toEqual([
       { name: MAIN_SPRITE, labels: [MAIN_SPRITE] },
     ]);
+  });
+
+  test("provisions scc and Chromium on the main Sprite, once the snapshot is installed", async () => {
+    await launch(options);
+    const [install] = fleet.installs;
+    expect(fleet.installs).toHaveLength(1);
+    expect(install).toContain("scc");
+    expect(install).toContain("playwright install --with-deps chromium");
   });
 
   test("starts the routine as a Service on this gara's archive, and serves the pages", async () => {
