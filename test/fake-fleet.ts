@@ -92,6 +92,9 @@ export class FakeFleet implements Fleet {
     if (labels.includes(MAIN_SPRITE) && name !== MAIN_SPRITE) {
       throw new Error(`${name} must not carry the ${MAIN_SPRITE} label`);
     }
+    if (labels.length > 0 && name !== MAIN_SPRITE) {
+      throw new Error("restricted tokens cannot set labels");
+    }
     if (this.#sprites.has(name)) throw new Error(`${name} already exists`);
     const home = join(this.#root, name);
     await mkdir(home, { recursive: true });

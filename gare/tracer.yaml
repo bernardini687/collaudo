@@ -1,4 +1,4 @@
-name: tracer
+name: tracer-2
 blueprint: kanban@kanban-v1
 templates:
   - {

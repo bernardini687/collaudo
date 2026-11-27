@@ -20,7 +20,7 @@ export interface FetchResult {
  * directory, and commands run there.
  */
 export interface Fleet {
-  /** The name must start with `collaudo-`. Only the main Sprite carries the `collaudo-main` label. */
+  /** The name must start with `collaudo-`. Only the main Sprite carries a label: a prefix-restricted org token cannot set any. */
   create(name: string, labels: string[]): Promise<void>;
   exists(name: string): Promise<boolean>;
   exec(name: string, cmd: string[], options: ExecOptions): Promise<ExecResult>;
