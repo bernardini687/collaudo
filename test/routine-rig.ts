@@ -1,0 +1,207 @@
+import { afterAll, afterEach, beforeAll } from "bun:test";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildBundle } from "../src/build.ts";
+import { MAIN_SPRITE, parseGara } from "../src/gara.ts";
+import { buildRunner } from "../src/runner-build.ts";
+import { runGara } from "../src/routine.ts";
+import { FakeFleet } from "./fake-fleet.ts";
+import { init, installFakeClaude, rateLimit, result } from "./harness.ts";
+
+const WORKFLOW = `
+name: b
+harness: claude-code
+skills:
+  implement: built-in
+phases:
+  - { name: implement, prompt: "/implement {work_order}", model: m, effort: medium, timeout: 1m, steering: "", guards: {} }
+  - { name: simplify, prompt: "simplify since {work_order_base}", model: m, effort: low, timeout: 1m, steering: "", guards: {} }
+`;
+
+export const sh = async (cwd: string, ...cmd: string[]): Promise<string> => {
+  const proc = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "pipe" });
+  const [out, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    proc.exited,
+  ]);
+  if (code !== 0) throw new Error(`${cmd.join(" ")} failed`);
+  return out.trim();
+};
+
+export const readJson = async (path: string): Promise<unknown> =>
+  JSON.parse(await readFile(path, "utf8"));
+
+const REPO = join(import.meta.dir, "..");
+const REFERENCE = join(REPO, "reference");
+const BROKEN_SERVE = "#!/bin/sh\necho 'serve: cannot start' >&2\nexit 1\n";
+
+const BROWSERS =
+  process.env["PLAYWRIGHT_BROWSERS_PATH"] ??
+  (process.platform === "darwin"
+    ? join(homedir(), "Library", "Caches", "ms-playwright")
+    : join(homedir(), ".cache", "ms-playwright"));
+
+/** Time that only moves when something sleeps, so a 60 s wait costs nothing. */
+const virtualClock = () => {
+  let offset = 0;
+  return {
+    now: () => Date.now() + offset,
+    sleep: async (ms: number) => {
+      offset += ms;
+      await Bun.sleep(10);
+    },
+  };
+};
+
+const session = (file: string, app: "reference" | "broken") => ({
+  edits: [
+    { path: file, content: `${file}\n` },
+    ...(app === "broken"
+      ? [{ path: "serve", content: BROKEN_SERVE, executable: true }]
+      : []),
+  ],
+  ...(app === "reference" ? { layDown: REFERENCE } : {}),
+  events: [init(["implement"], "m"), rateLimit(0.1, 0.1), result("done")],
+});
+
+export const SPRITE = "collaudo-gara-1-tmpl-b-1";
+export const SCAFFOLD =
+  "git init -q && git remote add origin https://example.invalid/x.git && echo hi > README.md";
+
+export interface CollaudoRecord {
+  started: boolean;
+  start_ms: number | null;
+  last_line: string | null;
+  results: { story: number; passed: boolean }[];
+  stories: { story: number; state: string; result: string | null }[];
+}
+
+const isRecord = (v: unknown): v is CollaudoRecord =>
+  typeof v === "object" &&
+  v !== null &&
+  "started" in v &&
+  "results" in v &&
+  "stories" in v;
+
+export const record = async (archiveDir: string): Promise<CollaudoRecord> => {
+  const parsed = await readJson(
+    join(archiveDir, "cantieri", "gara-1-tmpl-b-1", "collaudo.json"),
+  );
+  if (!isRecord(parsed)) throw new Error("not a collaudo record");
+  return parsed;
+};
+
+/** Registers the hooks of a test file that runs a gara against the fake fleet; call it once at the top level. */
+export function useRig() {
+  let fleet = new FakeFleet("/nonexistent");
+  let dir = "";
+  /** The bundle and runner never change between tests, so they are built once. */
+  let built = { dir: "", bundle: "", runnerFile: "" };
+
+  beforeAll(async () => {
+    const builtDir = await mkdtemp(join(tmpdir(), "routine-built-"));
+    const workflowFile = join(builtDir, "b.yaml");
+    await writeFile(workflowFile, WORKFLOW);
+    const bundle = join(builtDir, "bundle-b");
+    await buildBundle({
+      workflowFile,
+      outDir: bundle,
+      source: { fetch: () => Promise.reject(new Error("offline")) },
+    });
+    const runnerFile = join(builtDir, "runner.js");
+    await buildRunner(runnerFile);
+    built = { dir: builtDir, bundle, runnerFile };
+  });
+
+  afterAll(async () => {
+    await rm(built.dir, { recursive: true, force: true });
+  });
+
+  afterEach(async () => {
+    await fleet.destroyAll();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  async function setup(
+    scaffold: string,
+    {
+      app = "broken",
+      workOrders = "1",
+    }: { app?: "reference" | "broken"; workOrders?: string } = {},
+  ) {
+    dir = await mkdtemp(join(tmpdir(), "routine-"));
+    const gara = parseGara(`
+name: gara-1
+blueprint: kanban@v1
+templates:
+  - { name: tmpl, scaffold: ${JSON.stringify(scaffold)} }
+workflows: [workflows/b.yaml]
+repetitions: 1
+work_orders: ${workOrders}
+`);
+    const blueprintDir = join(dir, "blueprint");
+    await mkdir(join(blueprintDir, "work-orders"), { recursive: true });
+    await writeFile(join(blueprintDir, "spec.md"), "the spec\n");
+    await writeFile(
+      join(blueprintDir, "work-orders", "01-first.md"),
+      "wo one\n",
+    );
+    for (const n of [2, 3, 4, 5, 6]) {
+      await writeFile(
+        join(blueprintDir, "work-orders", `0${n}-more.md`),
+        `wo ${n}\n`,
+      );
+    }
+    const { bundle, runnerFile } = built;
+    const claudeTokenFile = join(dir, "claude-token");
+    await writeFile(claudeTokenFile, "secret-token\n");
+    const { binDir, scriptPath } = await installFakeClaude(dir, {
+      version: "9.9.9",
+      sessions: ["a.txt", "b.txt", "c.txt", "d.txt"].map((f) =>
+        session(f, app),
+      ),
+    });
+    const collaudoBin = join(binDir, "collaudo");
+    await writeFile(
+      collaudoBin,
+      `#!/bin/sh\nexec bun ${JSON.stringify(join(REPO, "src", "index.ts"))} "$@"\n`,
+    );
+    await chmod(collaudoBin, 0o755);
+    fleet = new FakeFleet(join(dir, "fleet"), {
+      PATH: binDir,
+      FAKE_CLAUDE_SCRIPT: scriptPath,
+      PLAYWRIGHT_BROWSERS_PATH: BROWSERS,
+    });
+    await fleet.create(MAIN_SPRITE, [MAIN_SPRITE]);
+    const clock = virtualClock();
+    const archiveDir = join(dir, "archive");
+    const appPort = 18_300 + Math.floor(Math.random() * 600);
+    const run = () =>
+      runGara({
+        gara,
+        bundles: { b: bundle },
+        blueprintDir,
+        archiveDir,
+        fleet,
+        runnerFile,
+        claudeTokenFile,
+        templateHead: () => Promise.resolve("abc123"),
+        pollMs: 20,
+        ...(app === "reference"
+          ? { startPollMs: 50 }
+          : { clock, startPollMs: 1000 }),
+        appPort,
+      });
+    return { run, archiveDir, scriptPath, fleet, dir };
+  }
+
+  return { setup };
+}

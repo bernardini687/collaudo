@@ -5,6 +5,10 @@
   earns its place, ask first; if you can't ask, call it out in your final message.
 - Comment sparingly: only to say what the code can't. Don't narrate what you changed.
 
+# Test
+
+- If a change touches src/suite/ or the reference build, run bun run test:e2e
+
 ## Agent skills
 
 ### Issue tracker

@@ -8,6 +8,7 @@
   },
   "scripts": {
     "check": "bun fmt --check && oxlint && knip && bun test",
+    "test:e2e": "bun test ./test/*.e2e.ts",
     "fix": "oxlint --fix; bun fmt"
   },
   "devDependencies": {

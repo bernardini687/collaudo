@@ -8,6 +8,7 @@ An empirical benchmark of whether starter templates and agent workflows change t
 - `collaudo validate|render <workflow.yaml>`: checks a workflow file, or prints what each phase receives
 - `collaudo build <workflow.yaml> <out-dir>`: builds the bundle. The base layer lives in [`base/`](base) and is merged under every phase. The workflows are in [`workflows/`](workflows)
 - `bun run check`: format checks, lints, type checks, scans for unused code, tests. CI does it
+- `bun run test:e2e`: the `*.e2e.ts` tests, which drive a real browser through Playwright (`bunx playwright install chromium` first). Only CI runs them routinely
 - `bun run fix`: lets the agent save some tokens
 
 ## Tooling
