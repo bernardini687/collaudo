@@ -453,8 +453,11 @@ export async function verdict(dir: string): Promise<GaraVerdict> {
 
 async function tryVerdict(root: string, name: string) {
   const dir = join(root, name);
-  if (!(await Bun.file(join(dir, "gara.json")).exists())) return null;
+  const metaFile = join(dir, "gara.json");
+  if (!(await Bun.file(metaFile).exists())) return null;
   try {
+    const meta = await readJson(metaFile);
+    if (isObj(meta) && (meta["ended_at"] ?? null) === null) return null;
     return await verdict(dir);
   } catch (error) {
     console.error(
@@ -464,7 +467,10 @@ async function tryVerdict(root: string, name: string) {
   }
 }
 
-/** Every gara archived under `root`, newest first. An unreadable archive is skipped so it can't take the others down. */
+/**
+ * Every finished gara archived under `root`, newest first. A gara still running has no verdict
+ * yet; an unreadable archive is skipped so it can't take the others down.
+ */
 export async function verdicts(root: string): Promise<GaraVerdict[]> {
   const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
   const all = await Promise.all(

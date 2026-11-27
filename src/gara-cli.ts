@@ -31,7 +31,12 @@ export async function garaCommand(args: string[]): Promise<boolean> {
   }
   const flag = (name: string, fallback: string): string => {
     const at = args.indexOf(`--${name}`);
-    return at === -1 ? join(SECRETS, fallback) : (args[at + 1] ?? fallback);
+    if (at === -1) return join(SECRETS, fallback);
+    const file = args[at + 1];
+    if (file === undefined || file.startsWith("--")) {
+      throw new Error(`--${name} needs a file\nUsage: ${GARA_USAGE}`);
+    }
+    return file;
   };
   const spritesTokenFile = flag("sprites-token-file", "sprites-token");
   const fleet = () =>

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { pagesHandler } from "../src/serve.ts";
 import { TESTS } from "../src/suite/tests.ts";
 import { sealGeometry, STORY_COUNT, verdict } from "../src/verdict.ts";
+import { isObj } from "../src/workflow.ts";
 import { CASES, writeGara } from "./archive-fixture.ts";
 
 let root = "";
@@ -214,6 +215,25 @@ describe("pages", () => {
       expect(quiet).toHaveBeenCalled();
     } finally {
       quiet.mockRestore();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a gara still running has no pages yet, and is not an error", async () => {
+    await writeGara(root, "running", "2026-11-28T21:00:00Z", false);
+    const dir = join(root, "running");
+    const meta: unknown = await Bun.file(join(dir, "gara.json")).json();
+    await writeFile(
+      join(dir, "gara.json"),
+      JSON.stringify({ ...(isObj(meta) ? meta : {}), ended_at: null }),
+    );
+    const loud = spyOn(console, "error");
+    try {
+      expect((await get("/")).text).not.toContain("/gare/running");
+      expect((await get("/gare/running")).status).toBe(404);
+      expect(loud).not.toHaveBeenCalled();
+    } finally {
+      loud.mockRestore();
       await rm(dir, { recursive: true, force: true });
     }
   });
