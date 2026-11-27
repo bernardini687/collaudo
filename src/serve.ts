@@ -14,13 +14,24 @@ const html = (body: string, status = 200): Response =>
     headers: { "content-type": "text/html; charset=utf-8" },
   });
 
-/** Answers a request from the archive; every page is rendered from it on demand. */
-export function pagesHandler(options: ServeOptions) {
-  return async (request: Request): Promise<Response> => {
-    const parts = new URL(request.url).pathname
+const notFound = (): Response => html("not found", 404);
+
+function segments(request: Request): string[] | undefined {
+  try {
+    return new URL(request.url).pathname
       .split("/")
       .filter((p) => p !== "")
       .map((p) => decodeURIComponent(p));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Answers a request from the archive; every page is rendered from it on demand. */
+export function pagesHandler(options: ServeOptions) {
+  return async (request: Request): Promise<Response> => {
+    const parts = segments(request);
+    if (parts === undefined) return notFound();
     if (parts.length === 0)
       return html(indexPage(await verdicts(options.root)));
     if (parts.length === 1 && parts[0] === "how-mr-collaudo-judges") {
@@ -30,13 +41,14 @@ export function pagesHandler(options: ServeOptions) {
       const gara = (await verdicts(options.root)).find(
         (g) => g.name === parts[1],
       );
-      if (gara === undefined) return html("not found", 404);
+      if (gara === undefined) return notFound();
       if (parts.length === 2) return html(coverPage(gara));
       const certificate = gara.certificates.find((c) => c.id === parts[2]);
-      if (certificate === undefined) return html("not found", 404);
-      return html(certificatePage(gara, certificate));
+      return certificate === undefined
+        ? notFound()
+        : html(certificatePage(gara, certificate));
     }
-    return html("not found", 404);
+    return notFound();
   };
 }
 

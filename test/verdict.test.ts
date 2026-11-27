@@ -1,11 +1,11 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pagesHandler } from "../src/serve.ts";
 import { foldGrid } from "../src/suite/fold.ts";
 import { TESTS } from "../src/suite/tests.ts";
-import { sealGeometry, verdict } from "../src/verdict.ts";
+import { sealGeometry, STORY_COUNT, verdict } from "../src/verdict.ts";
 
 const WORK_ORDERS = [1, 2, 3].map(
   (n) => `blueprint/work-orders/0${n}-order-${n}.md`,
@@ -18,6 +18,7 @@ const CASES = [
   { id: "infra", scaffold: "" },
   { id: "stopdns", scaffold: "" },
   { id: "cherr", scaffold: "" },
+  { id: "silent", scaffold: "" },
 ];
 
 const configFor = (name: string, workOrders: number | "all") => `
@@ -74,6 +75,8 @@ interface Case {
   orders: number[];
   checkerError?: boolean;
   incident?: boolean;
+  /** A work order whose later phase never ran. */
+  partial?: number;
 }
 
 async function writeCantiere(dir: string, gara: string, id: string, c: Case) {
@@ -89,11 +92,13 @@ async function writeCantiere(dir: string, gara: string, id: string, c: Case) {
   await writeFile(
     join(record, "phases.jsonl"),
     c.orders
-      .map((wo) =>
-        JSON.stringify(
-          (c.incident ?? false) && wo === 2 ? phase(wo, "timeout") : phase(wo),
-        ),
-      )
+      .flatMap((wo) => [
+        (c.incident ?? false) && wo === 2 ? phase(wo, "timeout") : phase(wo),
+        ...(c.partial === wo
+          ? [{ ...phase(wo, "not_run"), phase: "review" }]
+          : []),
+      ])
+      .map((line) => JSON.stringify(line))
       .join("\n"),
   );
   const results = c.started
@@ -155,6 +160,7 @@ async function writeGara(
     infra: { started: true, orders: [1] },
     stopdns: { started: false, orders: [1] },
     cherr: { started: true, orders: [1, 2, 3], checkerError: true },
+    silent: { started: true, orders: [1, 2], partial: 2 },
   };
   for (const [id, c] of Object.entries(cases)) {
     await writeCantiere(dir, name, id, c);
@@ -206,20 +212,31 @@ describe("verdict", () => {
   test("verdict words and stories passed per state", async () => {
     const g = await verdict(join(root, "fixture"));
     const by = Object.fromEntries(
-      g.certificates.map((c) => [
-        c.template.name,
-        [c.verdict.word, c.verdict.cause, c.storiesPassed],
-      ]),
+      g.certificates.map((c) => [c.template.name, c]),
     );
-    expect(by["finished"]?.slice(0, 2)).toEqual(["COLLAUDATO", null]);
-    expect(by["dns"]).toEqual(["DID NOT START", null, 0]);
-    expect(by["usage"]?.slice(0, 2)).toEqual(["STOPPED", "usage limit"]);
-    expect(by["infra"]?.slice(0, 2)).toEqual([
-      "STOPPED",
-      "infrastructure failure",
-    ]);
-    expect(by["stopdns"]).toEqual(["STOPPED", "infrastructure failure", 0]);
-    expect(by["cherr"]?.[0]).toBe("COLLAUDATO");
+    const word = (id: string) => by[id]?.verdict.word;
+    const passed = (id: string) => by[id]?.storiesPassed ?? -1;
+    expect(word("finished")).toBe("COLLAUDATO");
+    expect(word("dns")).toBe("DID NOT START");
+    expect(word("usage")).toBe("STOPPED");
+    expect(word("infra")).toBe("STOPPED");
+    expect(word("stopdns")).toBe("STOPPED");
+    expect(word("cherr")).toBe("COLLAUDATO");
+    expect(word("silent")).toBe("STOPPED");
+    expect(by["usage"]?.note).toContain("Stopped by usage limit");
+    expect(by["infra"]?.note).toContain("Stopped by infrastructure failure");
+    expect(by["silent"]?.note).toContain("cause not recorded");
+
+    const all = new Set(
+      TESTS.filter((t) => t.workOrder <= 3).map((t) => t.story),
+    ).size;
+    expect(passed("finished")).toBe(all);
+    expect(passed("cherr")).toBe(all);
+    expect(passed("dns")).toBe(0);
+    expect(passed("stopdns")).toBe(0);
+    expect(passed("usage")).toBeGreaterThan(passed("infra"));
+    expect(passed("infra")).toBeGreaterThan(0);
+    expect(passed("usage")).toBeLessThan(all);
   });
 
   test("a stopped cantiere that did not start keeps its failed start", async () => {
@@ -234,6 +251,7 @@ describe("verdict", () => {
     expect(page.text).toContain("STOPPED");
     expect(page.text).toContain("sh: vite: not found");
     expect(page.text).toContain("gauge dns");
+    expect(page.text).toContain("app never answered</span>");
   });
 
   test("the works squares and incidents", async () => {
@@ -245,6 +263,7 @@ describe("verdict", () => {
     expect(states("finished")).toEqual(["clean", "incident", "clean"]);
     expect(states("infra")).toEqual(["incident", "not_run", "not_run"]);
     expect(states("usage")).toEqual(["clean", "clean", "not_run"]);
+    expect(states("silent")).toEqual(["clean", "incident", "not_run"]);
   });
 
   test("stories passed counts accepted stories", async () => {
@@ -265,6 +284,9 @@ describe("pages", () => {
     expect(usage.text).toContain("Stopped by usage limit");
     const infra = await get("/gare/fixture/fixture-infra-a-1");
     expect(infra.text).toContain("Stopped by infrastructure failure");
+    const dns = await get("/gare/fixture/fixture-dns-a-1");
+    expect(dns.text).toContain('class="note did_not_start"');
+    expect(dns.text).toContain("did not answer within 60 s");
   });
 
   test("Try it yourself shows while the apps are up and not after teardown", async () => {
@@ -291,12 +313,43 @@ describe("pages", () => {
   });
 
   test("seal geometry is stable across renders and differs by name", async () => {
-    const a = await get("/gare/fixture/fixture-finished-a-1");
-    const b = await get("/gare/fixture/fixture-finished-a-1");
+    const id = "fixture-finished-a-1";
+    const a = await get(`/gare/fixture/${id}`);
+    const b = await get(`/gare/fixture/${id}`);
     expect(a.text).toBe(b.text);
-    expect(sealGeometry("x")).toEqual(sealGeometry("x"));
+    const geo = sealGeometry(id);
+    expect(a.text).toContain(
+      `data-rotation="${geo.rotation}" data-dx="${geo.dx}" data-dy="${geo.dy}"`,
+    );
+    const other = await get("/gare/fixture/fixture-dns-a-1");
+    expect(other.text).not.toContain(
+      `data-rotation="${geo.rotation}" data-dx="${geo.dx}"`,
+    );
+    expect(sealGeometry(id)).toEqual(geo);
     expect(sealGeometry("x")).not.toEqual(sealGeometry("y"));
     expect(a.text).toContain("MR. COLLAUDO ★ FIXTURE ★ 28 · XI · 2026 ★");
+  });
+
+  test("section II has one square per story, grouped by work order", async () => {
+    const page = await get("/gare/fixture/fixture-finished-a-1");
+    expect(page.text.match(/<i class="s-[a-z-]+" data-state=/gu)).toHaveLength(
+      STORY_COUNT,
+    );
+    expect(page.text).toContain("<small>WO1</small>");
+    expect(page.text).toContain("<small>WO3</small>");
+  });
+
+  test("section III scales the stacked bars to the largest cantiere", async () => {
+    const big = await get("/gare/fixture/fixture-finished-a-1");
+    expect(big.text).toContain('class="stack-bar" style="width:100.00%"');
+    const small = await get("/gare/fixture/fixture-cherr-a-1");
+    expect(small.text).toContain('class="stack-bar" style="width:10.00%"');
+  });
+
+  test("section IV shows the cost and lists the incidents", async () => {
+    const page = await get("/gare/fixture/fixture-finished-a-1");
+    expect(page.text).toContain("of a five-hour window");
+    expect(page.text).toContain("WO2 implement: timeout");
   });
 
   test("the template commit links to GitHub", async () => {
@@ -333,6 +386,25 @@ describe("pages", () => {
     expect(text).toContain("not a ranking");
     expect(text).toContain("round-robin");
     expect(text).toContain("reviewer varies");
+  });
+
+  test("a gara whose archive is broken is skipped, not fatal", async () => {
+    const dir = join(root, "broken");
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "gara.json"), "{");
+    const quiet = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect((await get("/")).status).toBe(200);
+      expect((await get("/gare/fixture")).status).toBe(200);
+      expect(quiet).toHaveBeenCalled();
+    } finally {
+      quiet.mockRestore();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a malformed path is not found", async () => {
+    expect((await get("/gare/%E0%A4%A")).status).toBe(404);
   });
 
   test("unknown paths are not found", async () => {

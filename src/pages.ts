@@ -14,7 +14,7 @@ const esc = (text: string | number): string =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 
-const MONTHS = [
+const ROMAN_MONTHS = [
   "I",
   "II",
   "III",
@@ -28,29 +28,15 @@ const MONTHS = [
   "XI",
   "XII",
 ];
-const MONTH_NAMES = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-];
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 const pad = (n: number): string => String(n).padStart(2, "0");
 const day = (d: Date): string =>
-  `${d.getUTCDate()} ${MONTH_NAMES[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  `${d.getUTCDate()} ${d.toLocaleString("en", { month: "short", timeZone: "UTC" })} ${d.getUTCFullYear()}`;
 const clock = (d: Date): string =>
   `${DAYS[d.getUTCDay()]} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 const ringDate = (d: Date): string =>
-  `${d.getUTCDate()} · ${MONTHS[d.getUTCMonth()]} · ${d.getUTCFullYear()}`;
+  `${d.getUTCDate()} · ${ROMAN_MONTHS[d.getUTCMonth()]} · ${d.getUTCFullYear()}`;
 const span = (g: GaraVerdict): string =>
   `${clock(g.startedAt)} → ${clock(g.endedAt)}, ${day(g.endedAt)}`;
 
@@ -169,29 +155,20 @@ function seal(
 const CHECK =
   '<svg viewBox="0 0 20 20"><path d="M5.5 10.5l3 3 6-7" stroke="#fffdf7" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-const LANG_COLORS = [
-  "#3178c6",
-  "#d9b526",
-  "#8e5fbf",
-  "#e2582c",
-  "#2a8a50",
-  "#c2185b",
-  "#00838f",
-  "#6d4c41",
-];
-const KNOWN_LANG_COLORS: Record<string, string> = {
+const LANG_COLORS: Record<string, string> = {
   TypeScript: "#3178c6",
   JavaScript: "#d9b526",
   CSS: "#8e5fbf",
   HTML: "#e2582c",
 };
+const OTHER_LANG_COLORS = ["#2a8a50", "#c2185b", "#00838f", "#6d4c41"];
 const langColor = (language: string): string => {
-  const fixed = KNOWN_LANG_COLORS[language];
+  const fixed = LANG_COLORS[language];
   if (fixed !== undefined) return fixed;
   let h = 0;
   for (const ch of language)
-    h = (h * 31 + (ch.codePointAt(0) ?? 0)) % LANG_COLORS.length;
-  return LANG_COLORS[h] ?? "#888";
+    h = (h * 31 + (ch.codePointAt(0) ?? 0)) % OTHER_LANG_COLORS.length;
+  return OTHER_LANG_COLORS[h] ?? "#888";
 };
 
 const STATE_ORDER = [

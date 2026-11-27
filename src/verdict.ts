@@ -22,11 +22,16 @@ export const STORY_COUNT = storyNames.size;
 
 type Cause = "usage limit" | "infrastructure failure";
 
+/** The word on a seal, by what became of the cantiere. */
+const WORDS = {
+  finished: "COLLAUDATO",
+  did_not_start: "DID NOT START",
+  stopped: "STOPPED",
+} as const;
+
 interface Verdict {
-  kind: "finished" | "did_not_start" | "stopped";
-  /** The word on the seal. */
-  word: "COLLAUDATO" | "DID NOT START" | "STOPPED";
-  cause: Cause | null;
+  kind: keyof typeof WORDS;
+  word: (typeof WORDS)[keyof typeof WORDS];
 }
 
 interface Work {
@@ -44,7 +49,6 @@ export interface Certificate {
     commit: string | null;
   };
   workflow: string;
-  repetition: number;
   verdict: Verdict;
   /** Stories accepted by the hidden suite. */
   storiesPassed: number;
@@ -305,9 +309,11 @@ async function certificate(
   const incidentOrders = new Set<number>();
   const attempted = new Set<number>();
   for (const p of phases) {
-    if (p.outcome === "not_run") continue;
+    if (p.outcome !== "not_run") attempted.add(workOrderNumber(p.work_order));
+  }
+  for (const p of phases) {
     const wo = workOrderNumber(p.work_order);
-    attempted.add(wo);
+    if (!attempted.has(wo)) continue;
     const problems = [
       ...(p.outcome === "ok" ? [] : [p.outcome.replace("_", " ")]),
       ...flagged(p),
@@ -334,21 +340,15 @@ async function certificate(
   const notRun = works
     .filter((w) => w.state === "not_run")
     .map((w) => `WO${w.number}`);
-  const cause =
-    meta.stopped.get(cantiere.id) ??
-    (notRun.length > 0 ? "infrastructure failure" : null);
+  const cause = meta.stopped.get(cantiere.id);
+  const stopped = cause !== undefined || notRun.length > 0;
   const { started } = collaudo;
-  const outcome: Verdict =
-    cause === null
-      ? started
-        ? { kind: "finished", word: "COLLAUDATO", cause: null }
-        : { kind: "did_not_start", word: "DID NOT START", cause: null }
-      : { kind: "stopped", word: "STOPPED", cause };
+  const kind = stopped ? "stopped" : started ? "finished" : "did_not_start";
 
   const noteParts: string[] = [];
-  if (cause !== null) {
+  if (stopped) {
     noteParts.push(
-      `Stopped by ${cause}${notRun.length > 0 ? `: ${notRun.join(", ")} not run` : ""}. What was built was still judged.`,
+      `${cause === undefined ? "Stopped, cause not recorded" : `Stopped by ${cause}`}${notRun.length > 0 ? `: ${notRun.join(", ")} not run` : ""}. What was built was still judged.`,
     );
   }
   if (!started)
@@ -375,8 +375,7 @@ async function certificate(
       commit,
     },
     workflow: cantiere.workflow,
-    repetition: cantiere.repetition,
-    verdict: outcome,
+    verdict: { kind, word: WORDS[kind] },
     storiesPassed: collaudo.stories.filter((s) => s.state === "accepted")
       .length,
     stories: collaudo.stories.map((s) => ({
@@ -441,21 +440,29 @@ export async function verdict(dir: string): Promise<GaraVerdict> {
   };
 }
 
-/** Every gara archived under `root`, newest first. */
+async function tryVerdict(root: string, name: string) {
+  const dir = join(root, name);
+  if (!(await Bun.file(join(dir, "gara.json")).exists())) return null;
+  try {
+    return await verdict(dir);
+  } catch (error) {
+    console.error(
+      `archive: skipping ${name}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return null;
+  }
+}
+
+/** Every gara archived under `root`, newest first. An unreadable archive is skipped so it can't take the others down. */
 export async function verdicts(root: string): Promise<GaraVerdict[]> {
   const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
   const all = await Promise.all(
     entries
       .filter((entry) => entry.isDirectory())
-      .map(async (entry) => {
-        const dir = join(root, entry.name);
-        return (await Bun.file(join(dir, "gara.json")).exists())
-          ? await verdict(dir)
-          : undefined;
-      }),
+      .map((entry) => tryVerdict(root, entry.name)),
   );
   return all
-    .filter((g) => g !== undefined)
+    .filter((g) => g !== null)
     .toSorted((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
 }
 

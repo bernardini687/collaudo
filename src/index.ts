@@ -45,10 +45,10 @@ async function main(args: string[]): Promise<void> {
       return;
     case "serve": {
       if (out === undefined) throw new Error(USAGE);
-      const server = servePages(
-        { root: file, commit: out },
-        Number(args[3] ?? 8080),
-      );
+      const port = Number(args[3] ?? 8080);
+      if (!Number.isInteger(port) || port < 0 || port > 65_535)
+        throw new Error(USAGE);
+      const server = servePages({ root: file, commit: out }, port);
       console.log(`serving ${file} on port ${server.port}`);
       return;
     }
