@@ -1,26 +1,29 @@
 #!/usr/bin/env bun
 import { buildBundle } from "./build.ts";
 import { renderWorkflow } from "./render.ts";
+import { buildRunner } from "./runner-build.ts";
 import { codeload } from "./source.ts";
 import { parseWorkflow, WorkflowError } from "./workflow.ts";
 
 const USAGE = `Usage:
   collaudo validate <workflow.yaml>
   collaudo render <workflow.yaml>
-  collaudo build <workflow.yaml> <out-dir>`;
+  collaudo build <workflow.yaml> <out-dir>
+  collaudo build-runner <out-file>`;
 
 async function main(args: string[]): Promise<void> {
   const [command, file, out] = args;
   if (command === undefined || file === undefined) throw new Error(USAGE);
-  const text = await Bun.file(file).text();
   switch (command) {
     case "validate": {
-      const workflow = parseWorkflow(text);
+      const workflow = parseWorkflow(await Bun.file(file).text());
       console.log(`${file}: valid (${workflow.phases.length} phases)`);
       return;
     }
     case "render":
-      console.log(await renderWorkflow(parseWorkflow(text)));
+      console.log(
+        await renderWorkflow(parseWorkflow(await Bun.file(file).text())),
+      );
       return;
     case "build": {
       if (out === undefined) throw new Error(USAGE);
@@ -28,6 +31,10 @@ async function main(args: string[]): Promise<void> {
       console.log(`bundle written to ${out}`);
       return;
     }
+    case "build-runner":
+      await buildRunner(file);
+      console.log(`runner written to ${file}`);
+      return;
     default:
       throw new Error(USAGE);
   }
