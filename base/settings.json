@@ -1,0 +1,41 @@
+{
+  "autoMemoryEnabled": false,
+  "permissions": {
+    "deny": [
+      "Bash(git commit *)",
+      "Bash(git push *)",
+      "Bash(gh *)",
+      "RemoteTrigger",
+      "PushNotification",
+      "PublishPlugin",
+      "DesignSync",
+      "ShareOnboardingGuide",
+      "Workflow",
+      "ScheduleWakeup",
+      "CronCreate",
+      "CronDelete",
+      "CronList",
+      "Skill(skill:ship)",
+      "Skill(skill:ship-local)",
+      "Skill(skill:steward)"
+    ]
+  },
+  "skillOverrides": {
+    "ship": "off",
+    "ship-local": "off",
+    "steward": "off"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_CONFIG_DIR\"/hooks/guard-bash.sh"
+          }
+        ]
+      }
+    ]
+  }
+}

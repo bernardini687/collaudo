@@ -1,0 +1,48 @@
+# Workflow A, "implement": one phase, implement as published (including its own call to code-review).
+name: implement
+harness: claude-code # the version is recorded per phase, never pinned
+
+skills:
+  implement:
+    fetched:
+      {
+        source: mattpocock/skills,
+        commit: d65391149dbb5fe76478e76fa8d5122b2aa5a70e,
+        path: skills/engineering/implement,
+      }
+    hash: 72f446ef5b35d3df73c21b574ba2ae50ab3d02fc5d4da44b80f27ce13e7dc18d
+  tdd:
+    fetched:
+      {
+        source: mattpocock/skills,
+        commit: d65391149dbb5fe76478e76fa8d5122b2aa5a70e,
+        path: skills/engineering/tdd,
+      }
+    hash: aaed5857190bc8088332725c9c8deecf560744f6f7ef0bdfccf4bdf3fe678c16
+  codebase-design:
+    fetched:
+      {
+        source: mattpocock/skills,
+        commit: d65391149dbb5fe76478e76fa8d5122b2aa5a70e,
+        path: skills/engineering/codebase-design,
+      }
+    hash: 61f4936a45f334e894fe4c7e9b1bbaf509c1b451c2f8bddf91e563ac6ae82422
+  code-review:
+    fetched:
+      {
+        source: mattpocock/skills,
+        commit: d65391149dbb5fe76478e76fa8d5122b2aa5a70e,
+        path: skills/engineering/code-review,
+      }
+    hash: cd5bdf2afe1680d10150ae58abacbc32e7a11d034be76c7ef6fad58546ce85e3
+
+phases:
+  - name: implement
+    prompt: /implement {work_order}
+    model: claude-sonnet-5-5
+    effort: medium
+    timeout: 45m
+    steering: |
+      The implement skill mentions seams agreed in advance. Nobody agreed any: choose the seams yourself.
+      When the skill says to review with code-review, review against the commit the runner made before this phase (`git rev-parse HEAD`), with the work order file as the spec.
+    guards: {}
