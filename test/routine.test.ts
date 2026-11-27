@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import type { Mail } from "../src/email.ts";
 import { GaraError, MAIN_SPRITE } from "../src/gara.ts";
 import { rejection } from "./harness.ts";
 import {
@@ -123,5 +124,23 @@ describe("the collaudo of a finished cantiere", () => {
     );
     expect(await sh(fleet.home(SPRITE), "ls", "secrets")).toBe("");
     expect((await fetch(fleet.urlOf(SPRITE))).status).toBe(502);
+  });
+});
+
+describe("the morning email", () => {
+  test("goes out once every cantiere is judged, and not before the gara is run", async () => {
+    const sent: Mail[] = [];
+    const mailer = {
+      send: (mail: Mail) => {
+        sent.push(mail);
+        return Promise.resolve();
+      },
+    };
+    const { run } = await rig.setup(SCAFFOLD, { mailer });
+    await run();
+    expect(sent.map((m) => m.subject)).toEqual([
+      "Collaudo of gara-1: 1 did not start",
+    ]);
+    expect(sent[0]?.to).toBe("author@example.test");
   });
 });

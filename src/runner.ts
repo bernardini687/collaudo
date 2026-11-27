@@ -72,7 +72,7 @@ interface ManifestPhase {
   timeout: string;
 }
 
-const GATE = 0.9;
+export const GATE = 0.9;
 const KILL_AFTER_MS = 30_000;
 export const RUNNER_IDENTITY = [
   "-c",

@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { buildBundle } from "../src/build.ts";
 import { MAIN_SPRITE, parseGara } from "../src/gara.ts";
 import { buildRunner } from "../src/runner-build.ts";
-import { runGara } from "../src/routine.ts";
+import { runGara, type RoutineOptions } from "../src/routine.ts";
 import { FakeFleet } from "./fake-fleet.ts";
 import { init, installFakeClaude, rateLimit, result } from "./harness.ts";
 
@@ -25,6 +25,8 @@ phases:
   - { name: implement, prompt: "/implement {work_order}", model: m, effort: medium, timeout: 1m, steering: "", guards: {} }
   - { name: simplify, prompt: "simplify since {work_order_base}", model: m, effort: low, timeout: 1m, steering: "", guards: {} }
 `;
+
+type Email = NonNullable<RoutineOptions["email"]>;
 
 export const sh = async (cwd: string, ...cmd: string[]): Promise<string> => {
   const proc = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "pipe" });
@@ -135,10 +137,15 @@ export function useRig() {
     {
       app = "broken",
       workOrders = "1",
-    }: { app?: "reference" | "broken"; workOrders?: string } = {},
+      mailer,
+    }: {
+      app?: "reference" | "broken";
+      workOrders?: string;
+      mailer?: Email["mailer"];
+    } = {},
   ) {
     dir = await mkdtemp(join(tmpdir(), "routine-"));
-    const gara = parseGara(`
+    const config = `
 name: gara-1
 blueprint: kanban@v1
 templates:
@@ -146,7 +153,8 @@ templates:
 workflows: [workflows/b.yaml]
 repetitions: 1
 work_orders: ${workOrders}
-`);
+`;
+    const gara = parseGara(config);
     const blueprintDir = join(dir, "blueprint");
     await mkdir(join(blueprintDir, "work-orders"), { recursive: true });
     await writeFile(join(blueprintDir, "spec.md"), "the spec\n");
@@ -184,6 +192,28 @@ work_orders: ${workOrders}
     const clock = virtualClock();
     const archiveDir = join(dir, "archive");
     const appPort = 18_300 + Math.floor(Math.random() * 600);
+    let email: Email | undefined;
+    if (mailer !== undefined) {
+      const recipientFile = join(dir, "recipient");
+      await writeFile(recipientFile, "author@example.test\n");
+      await mkdir(archiveDir, { recursive: true });
+      await writeFile(join(archiveDir, "gara.yaml"), config);
+      await writeFile(
+        join(archiveDir, "gara.json"),
+        JSON.stringify({
+          collaudo: {
+            commit: "c0ffee1",
+            repo: "https://example.test/collaudo",
+          },
+          started_at: "2026-11-27T21:00:00Z",
+          ended_at: "2026-11-28T07:00:00Z",
+          weekly_usage: null,
+          torn_down: false,
+          work_orders: ["blueprint/work-orders/01-first.md"],
+        }),
+      );
+      email = { mailer, recipientFile };
+    }
     const run = () =>
       runGara({
         gara,
@@ -199,6 +229,7 @@ work_orders: ${workOrders}
           ? { startPollMs: 50 }
           : { clock, startPollMs: 1000 }),
         appPort,
+        ...(email === undefined ? {} : { email }),
       });
     return { run, archiveDir, scriptPath, fleet, dir };
   }

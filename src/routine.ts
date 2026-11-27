@@ -19,6 +19,7 @@ import {
 } from "./runner.ts";
 import { BASELINE_MESSAGE } from "./checker/size.ts";
 import { type Clock, collaudo } from "./collaudo.ts";
+import { type Mailer, sendVerdictEmail } from "./email.ts";
 import { isObj } from "./workflow.ts";
 
 export interface RoutineOptions {
@@ -41,6 +42,11 @@ export interface RoutineOptions {
   appPort?: number;
   /** How often `/` is polled while an app starts. */
   startPollMs?: number;
+  /**
+   * When given, Mr. Collaudo sends the morning email once every cantiere is judged. The archive
+   * must then hold the gara's `gara.yaml` and `gara.json`.
+   */
+  email?: { mailer: Mailer; recipientFile: string };
 }
 
 const SCAFFOLD_MS = 600_000;
@@ -330,6 +336,13 @@ export async function runGara(options: RoutineOptions): Promise<void> {
       attemptedWorkOrders,
       port: options.appPort ?? 8080,
       startPollMs: options.startPollMs ?? 1000,
+    });
+  }
+  if (options.email !== undefined) {
+    await sendVerdictEmail({
+      archiveDir: options.archiveDir,
+      fleet,
+      ...options.email,
     });
   }
 }

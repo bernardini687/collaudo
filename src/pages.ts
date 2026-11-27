@@ -7,7 +7,7 @@ import {
   STORY_COUNT,
 } from "./verdict.ts";
 
-const esc = (text: string | number): string =>
+export const esc = (text: string | number): string =>
   String(text)
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")

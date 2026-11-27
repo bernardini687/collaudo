@@ -42,6 +42,7 @@ interface Work {
 
 export interface Certificate {
   id: string;
+  repetition: number;
   template: {
     name: string;
     bare: boolean;
@@ -58,6 +59,8 @@ export interface Certificate {
   toolchain: string;
   /** Why the cantiere didn't finish; null when it did. */
   note: string | null;
+  /** What stopped the cantiere, when it was stopped and the cause is recorded. */
+  cause: Cause | null;
   start: { started: boolean; ms: number | null; lastLine: string | null };
   checker: CheckerRecord;
   cost: {
@@ -65,6 +68,8 @@ export interface Certificate {
     turns: number;
     tokens: number;
     fiveHourPercent: number;
+    /** The five-hour utilisation after the last phase that read one. */
+    fiveHourEnd: number | null;
     incidents: string[];
   };
   /** Where the app can be tried; null once the apps are torn down. */
@@ -365,6 +370,7 @@ async function certificate(
 
   return {
     id: cantiere.id,
+    repetition: cantiere.repetition,
     template: {
       name: cantiere.template,
       bare: template?.scaffold === "",
@@ -386,6 +392,7 @@ async function certificate(
     harness: harnessOf(phases),
     toolchain: toolchainOf(provisioning),
     note: noteParts.length === 0 ? null : noteParts.join(" "),
+    cause: stopped ? (cause ?? null) : null,
     start: { started, ms: collaudo.start_ms, lastLine: collaudo.last_line },
     checker: collaudo.checker,
     cost: {
@@ -393,6 +400,9 @@ async function certificate(
       turns: phases.reduce((s, p) => s + p.turns, 0),
       tokens: phases.reduce((s, p) => s + tokenTotal(p.tokens), 0),
       fiveHourPercent: Math.round(fiveHour * 100),
+      fiveHourEnd:
+        phases.findLast((p) => p.five_hour.last !== null)?.five_hour.last ??
+        null,
       incidents,
     },
     url: meta.tornDown ? null : (meta.urls.get(cantiere.id) ?? null),
