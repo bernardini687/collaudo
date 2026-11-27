@@ -74,7 +74,7 @@ interface ManifestPhase {
 
 const GATE = 0.9;
 const KILL_AFTER_MS = 30_000;
-const RUNNER_IDENTITY = [
+export const RUNNER_IDENTITY = [
   "-c",
   "user.name=collaudo",
   "-c",
@@ -83,7 +83,7 @@ const RUNNER_IDENTITY = [
 
 const UNITS: Record<string, number> = { s: 1000, m: 60_000, h: 3_600_000 };
 
-function timeoutMs(timeout: string): number {
+export function timeoutMs(timeout: string): number {
   const unit = UNITS[timeout.slice(-1)] ?? 1000;
   return Math.trunc(Number(timeout.slice(0, -1))) * unit;
 }
@@ -201,7 +201,7 @@ function isManifestPhase(v: unknown): v is ManifestPhase {
   );
 }
 
-async function readManifest(bundle: string): Promise<Manifest> {
+export async function readManifest(bundle: string): Promise<Manifest> {
   const manifest: unknown = JSON.parse(
     await readFile(join(bundle, "manifest.json"), "utf8"),
   );

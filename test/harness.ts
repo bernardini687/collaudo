@@ -108,3 +108,10 @@ export const result = (text: string, extra: Record<string, unknown> = {}) => ({
   permission_denials: [],
   ...extra,
 });
+
+/** What a promise rejected with, or undefined when it resolved. */
+export const rejection = (promise: Promise<unknown>): Promise<unknown> =>
+  promise.then(
+    () => {},
+    (error: unknown) => error,
+  );
