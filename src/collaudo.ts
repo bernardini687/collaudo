@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { runChecker } from "./checker/index.ts";
 import { call, type Fleet } from "./fleet.ts";
 import { MAIN_SPRITE } from "./gara.ts";
+import type { Gate } from "./pacing.ts";
 import { foldGrid, type TestResult } from "./suite/fold.ts";
 import { isObj } from "./workflow.ts";
 import { TESTS } from "./suite/tests.ts";
@@ -20,6 +21,7 @@ export interface CollaudoOptions {
   attemptedWorkOrders: ReadonlySet<number>;
   port: number;
   startPollMs: number;
+  gate?: Gate;
 }
 
 /** Runs the hidden suite on the main Sprite; the URL and flags follow it. */
@@ -122,6 +124,7 @@ export async function collaudo(options: CollaudoOptions): Promise<void> {
     fleet,
     sprite,
     recordDir: options.recordDir,
+    ...(options.gate === undefined ? {} : { gate: options.gate }),
   });
   await Bun.write(
     join(options.recordDir, "collaudo.json"),

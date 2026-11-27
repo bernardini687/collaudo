@@ -14,10 +14,16 @@ import { MAIN_SPRITE, parseGara } from "../src/gara.ts";
 import { buildRunner } from "../src/runner-build.ts";
 import { runGara, type RoutineOptions } from "../src/routine.ts";
 import { FakeFleet } from "./fake-fleet.ts";
-import { init, installFakeClaude, rateLimit, result } from "./harness.ts";
+import {
+  type FakeSession,
+  init,
+  installFakeClaude,
+  rateLimit,
+  result,
+} from "./harness.ts";
 
-const WORKFLOW = `
-name: b
+const workflowText = (name: string) => `
+name: ${name}
 harness: claude-code
 skills:
   implement: built-in
@@ -52,12 +58,15 @@ const BROWSERS =
 /** Time that only moves when something sleeps, so a 60 s wait costs nothing. */
 const virtualClock = () => {
   let offset = 0;
+  const sleeps: number[] = [];
   return {
     now: () => Date.now() + offset,
     sleep: async (ms: number) => {
+      sleeps.push(ms);
       offset += ms;
       await Bun.sleep(10);
     },
+    sleeps,
   };
 };
 
@@ -103,22 +112,29 @@ export const record = async (archiveDir: string): Promise<CollaudoRecord> => {
 export function useRig() {
   let fleet = new FakeFleet("/nonexistent");
   let dir = "";
-  /** The bundle and runner never change between tests, so they are built once. */
-  let built = { dir: "", bundle: "", runnerFile: "" };
+  /** The bundles and runner never change between tests, so they are built once. */
+  let built = {
+    dir: "",
+    bundles: {} as Record<string, string>,
+    runnerFile: "",
+  };
 
   beforeAll(async () => {
     const builtDir = await mkdtemp(join(tmpdir(), "routine-built-"));
-    const workflowFile = join(builtDir, "b.yaml");
-    await writeFile(workflowFile, WORKFLOW);
-    const bundle = join(builtDir, "bundle-b");
-    await buildBundle({
-      workflowFile,
-      outDir: bundle,
-      source: { fetch: () => Promise.reject(new Error("offline")) },
-    });
+    const bundles: Record<string, string> = {};
+    for (const name of ["a", "b"]) {
+      const workflowFile = join(builtDir, `${name}.yaml`);
+      await writeFile(workflowFile, workflowText(name));
+      bundles[name] = join(builtDir, `bundle-${name}`);
+      await buildBundle({
+        workflowFile,
+        outDir: bundles[name],
+        source: { fetch: () => Promise.reject(new Error("offline")) },
+      });
+    }
     const runnerFile = join(builtDir, "runner.js");
     await buildRunner(runnerFile);
-    built = { dir: builtDir, bundle, runnerFile };
+    built = { dir: builtDir, bundles, runnerFile };
   });
 
   afterAll(async () => {
@@ -136,10 +152,22 @@ export function useRig() {
       app = "broken",
       workOrders = "1",
       mailer,
+      templates = ["tmpl"],
+      workflows = ["b"],
+      sessions,
+      probe,
+      archive = false,
     }: {
       app?: "reference" | "broken";
       workOrders?: string;
       mailer?: NonNullable<RoutineOptions["email"]>["mailer"];
+      templates?: string[];
+      workflows?: string[];
+      /** What each `claude` session does, in the order they are started. */
+      sessions?: FakeSession[];
+      probe?: FakeSession;
+      /** Leaves the gara's `gara.yaml` and `gara.json` in the archive, as launch does. */
+      archive?: boolean;
     } = {},
   ) {
     dir = await mkdtemp(join(tmpdir(), "routine-"));
@@ -147,8 +175,8 @@ export function useRig() {
 name: gara-1
 blueprint: kanban@v1
 templates:
-  - { name: tmpl, scaffold: ${JSON.stringify(scaffold)} }
-workflows: [workflows/b.yaml]
+${templates.map((t) => `  - { name: ${t}, scaffold: ${JSON.stringify(scaffold)} }`).join("\n")}
+workflows: [${workflows.map((w) => `workflows/${w}.yaml`).join(", ")}]
 repetitions: 1
 work_orders: ${workOrders}
 `;
@@ -166,14 +194,15 @@ work_orders: ${workOrders}
         `wo ${n}\n`,
       );
     }
-    const { bundle, runnerFile } = built;
+    const { bundles, runnerFile } = built;
     const claudeTokenFile = join(dir, "claude-token");
     await writeFile(claudeTokenFile, "secret-token\n");
     const { binDir, scriptPath } = await installFakeClaude(dir, {
       version: "9.9.9",
-      sessions: ["a.txt", "b.txt", "c.txt", "d.txt"].map((f) =>
-        session(f, app),
-      ),
+      sessions:
+        sessions ??
+        ["a.txt", "b.txt", "c.txt", "d.txt"].map((f) => session(f, app)),
+      ...(probe === undefined ? {} : { probe }),
     });
     const collaudoBin = join(binDir, "collaudo");
     await writeFile(
@@ -187,13 +216,12 @@ work_orders: ${workOrders}
       PLAYWRIGHT_BROWSERS_PATH: BROWSERS,
     });
     await fleet.create(MAIN_SPRITE, [MAIN_SPRITE]);
+    await fleet.push(MAIN_SPRITE, claudeTokenFile, "secrets/claude-token");
     const clock = virtualClock();
     const archiveDir = join(dir, "archive");
     const appPort = 18_300 + Math.floor(Math.random() * 600);
     let email: RoutineOptions["email"];
-    if (mailer !== undefined) {
-      const recipientFile = join(dir, "recipient");
-      await writeFile(recipientFile, "author@example.test\n");
+    if (mailer !== undefined || archive) {
       await mkdir(archiveDir, { recursive: true });
       await writeFile(join(archiveDir, "gara.yaml"), config);
       await writeFile(
@@ -204,18 +232,27 @@ work_orders: ${workOrders}
             repo: "https://example.test/collaudo",
           },
           started_at: "2026-11-27T21:00:00Z",
-          ended_at: "2026-11-28T07:00:00Z",
+          ended_at: null,
           weekly_usage: null,
           torn_down: false,
-          work_orders: ["blueprint/work-orders/01-first.md"],
+          work_orders: [
+            "blueprint/work-orders/01-first.md",
+            ...[2, 3, 4, 5, 6]
+              .slice(0, Math.max(0, Number(workOrders) - 1))
+              .map((n) => `blueprint/work-orders/0${n}-more.md`),
+          ],
         }),
       );
+    }
+    if (mailer !== undefined) {
+      const recipientFile = join(dir, "recipient");
+      await writeFile(recipientFile, "author@example.test\n");
       email = { mailer, recipientFile };
     }
     const run = () =>
       runGara({
         gara,
-        bundles: { b: bundle },
+        bundles,
         blueprintDir,
         archiveDir,
         fleet,
@@ -229,7 +266,7 @@ work_orders: ${workOrders}
         appPort,
         ...(email === undefined ? {} : { email }),
       });
-    return { run, archiveDir, scriptPath, fleet, dir };
+    return { run, archiveDir, scriptPath, fleet, dir, clock };
   }
 
   return { setup };

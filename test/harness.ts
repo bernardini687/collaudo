@@ -13,15 +13,19 @@ export interface FakeSession {
   hang?: boolean;
   /** Moves HEAD the way a forbidden agent commit would. */
   moveHead?: boolean;
+  /** How long the session takes, so that two running at once would overlap. */
+  sleepMs?: number;
 }
 
 export interface FakeScript {
   version: string;
   sessions: FakeSession[];
+  /** What the usage probe (a Haiku session) does; it takes no turn of `sessions`. */
+  probe?: FakeSession;
 }
 
 const FAKE_CLAUDE = `#!/usr/bin/env bun
-import { appendFileSync, chmodSync, cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 
 const scriptPath = process.env.FAKE_CLAUDE_SCRIPT;
@@ -32,18 +36,27 @@ if (args[0] === "--version") {
   process.exit(0);
 }
 const counter = scriptPath + ".count";
+const flag = (name) => args.includes("--" + name) ? args[args.indexOf("--" + name) + 1] : undefined;
+const probe = flag("model") === "claude-haiku-5-5";
 const n = existsSync(counter) ? Number(readFileSync(counter, "utf8")) : 0;
-writeFileSync(counter, String(n + 1));
-const flag = (name) => args[args.indexOf("--" + name) + 1];
+if (!probe) writeFileSync(counter, String(n + 1));
+const steeringFile = flag("append-system-prompt-file");
 appendFileSync(scriptPath + ".calls", JSON.stringify({
   prompt: args[1],
   args,
+  probe,
   cwd: process.cwd(),
-  steering: readFileSync(flag("append-system-prompt-file"), "utf8"),
+  steering: steeringFile === undefined ? null : readFileSync(steeringFile, "utf8"),
   config: process.env.CLAUDE_CONFIG_DIR,
   token: process.env.CLAUDE_CODE_OAUTH_TOKEN,
 }) + "\\n");
-const session = script.sessions[n] ?? {};
+const active = scriptPath + ".active";
+if (!probe) {
+  if (existsSync(active)) appendFileSync(scriptPath + ".overlap", "overlap at call " + n + "\\n");
+  writeFileSync(active, "");
+}
+const session = (probe ? script.probe : script.sessions[n]) ?? {};
+if (session.sleepMs) await new Promise((resolve) => setTimeout(resolve, session.sleepMs));
 for (const edit of session.edits ?? []) {
   writeFileSync(edit.path, edit.content);
   if (edit.executable) chmodSync(edit.path, 0o755);
@@ -55,6 +68,7 @@ if (session.moveHead) {
 }
 for (const event of session.events ?? []) console.log(JSON.stringify(event));
 if (session.stderr) console.error(session.stderr);
+if (!probe && !session.hang) rmSync(active, { force: true });
 if (session.hang) {
   spawn("sleep", ["600"], { stdio: "inherit" });
   await new Promise(() => {});

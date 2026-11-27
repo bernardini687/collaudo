@@ -61,6 +61,8 @@ describe("a local gara of one cantiere and one work order", () => {
         },
       ],
       wait: null,
+      waits: [],
+      stopped: {},
       error: null,
     });
   });
@@ -76,6 +78,7 @@ describe("a local gara of one cantiere and one work order", () => {
     expect(await readJson(join(archiveDir, "gara.json"))).toEqual({
       torn_down: false,
       ended_at: expect.stringMatching(/^2\d{3}-/u) as unknown,
+      stopped: {},
     });
   });
 

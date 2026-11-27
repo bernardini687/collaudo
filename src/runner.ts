@@ -51,6 +51,8 @@ export interface PhaseRecord {
   tokens: Record<string, unknown>;
   five_hour: { first: number | null; last: number | null };
   seven_day_last: number | null;
+  /** When each window is known to reset. */
+  resets?: { five_hour?: string; seven_day?: string };
   harness_version: string;
   model: string;
   reset_at?: string;
@@ -73,7 +75,8 @@ interface ManifestPhase {
   timeout: string;
 }
 
-const GATE = 0.9;
+/** Utilisation, as a fraction, at which no new phase starts. */
+export const GATE = 0.9;
 const KILL_AFTER_MS = 30_000;
 export const RUNNER_IDENTITY = [
   "-c",
@@ -168,9 +171,55 @@ function gateReset(closed: Window[]): string | undefined {
 const withReset = (resetAt: string | undefined) =>
   resetAt === undefined ? {} : { reset_at: resetAt };
 
-const usage = (reading: Reading, first: number | null) => ({
-  five_hour: { first, last: reading.five_hour?.utilization ?? null },
-  seven_day_last: reading.seven_day?.utilization ?? null,
+const usage = (reading: Reading, first: number | null) => {
+  const five = reading.five_hour?.resets_at;
+  const seven = reading.seven_day?.resets_at;
+  return {
+    five_hour: { first, last: reading.five_hour?.utilization ?? null },
+    seven_day_last: reading.seven_day?.utilization ?? null,
+    ...(five === undefined && seven === undefined
+      ? {}
+      : {
+          resets: {
+            ...(five === undefined ? {} : { five_hour: five }),
+            ...(seven === undefined ? {} : { seven_day: seven }),
+          },
+        }),
+  };
+};
+
+/** A phase that never ran: nothing changed, so the repo is where it was. */
+export const notRunRecord = (
+  at: {
+    work_order: string;
+    phase: string;
+    model: string;
+    harness_version: string;
+    commit: string;
+  },
+  rest: Partial<PhaseRecord> = {},
+): PhaseRecord => ({
+  work_order: at.work_order,
+  phase: at.phase,
+  outcome: "not_run",
+  flags: {
+    empty_diff: true,
+    asked: false,
+    head_moved: false,
+    unexpected_skills: [],
+    permission_denials: [],
+  },
+  start_commit: at.commit,
+  end_commit: at.commit,
+  diff_stat: "",
+  wall_ms: 0,
+  turns: 0,
+  tokens: {},
+  five_hour: { first: null, last: null },
+  seven_day_last: null,
+  harness_version: at.harness_version,
+  model: at.model,
+  ...rest,
 });
 
 export function classify(session: Session, run: Run): Outcome {
@@ -319,29 +368,22 @@ async function runPhases(options: RunnerOptions): Promise<DoneMarker> {
     const closed = closedWindows(reading);
     if (closed.length > 0) {
       const resetAt = gateReset(closed);
-      await appendRecord({
-        work_order: dispatch.work_order,
-        phase: phase.name,
-        outcome: "not_run",
-        flags: {
-          empty_diff: true,
-          asked: false,
-          head_moved: false,
-          unexpected_skills: [],
-          permission_denials: [],
-        },
-        start_commit: start,
-        end_commit: start,
-        diff_stat: "",
-        wall_ms: 0,
-        turns: 0,
-        tokens: {},
-        ...usage(reading, fiveBefore),
-        harness_version: version,
-        model: phase.model,
-        handback: "paused_for_headroom",
-        ...withReset(resetAt),
-      });
+      await appendRecord(
+        notRunRecord(
+          {
+            work_order: dispatch.work_order,
+            phase: phase.name,
+            model: phase.model,
+            harness_version: version,
+            commit: start,
+          },
+          {
+            ...usage(reading, fiveBefore),
+            handback: "paused_for_headroom",
+            ...withReset(resetAt),
+          },
+        ),
+      );
       return handBack("paused_for_headroom", resetAt, index, phase.name);
     }
 

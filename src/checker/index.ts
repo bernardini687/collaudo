@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { Fleet } from "../fleet.ts";
+import type { Gate } from "../pacing.ts";
 import { type Review, review } from "./review.ts";
 import { measureSize, type Size } from "./size.ts";
 
@@ -23,10 +24,11 @@ export async function runChecker(options: {
   sprite: string;
   recordDir: string;
   scc?: string;
+  gate?: Gate;
 }): Promise<CheckerRecord> {
   const [size, reviewed] = await Promise.allSettled([
     measureSize(join(options.recordDir, "repo.bundle"), options.scc),
-    review(options.fleet, options.sprite),
+    review(options.fleet, options.sprite, options.gate),
   ]);
   const errors: string[] = [];
   const take = <T>(

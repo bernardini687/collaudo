@@ -1,4 +1,4 @@
-import { mkdir, readdir, rm } from "node:fs/promises";
+import { appendFile, mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type Cantiere,
@@ -13,14 +13,22 @@ import { CALL_MS, call, type Fleet } from "./fleet.ts";
 import {
   type Dispatch,
   type DoneMarker,
+  notRunRecord,
+  parsePhaseRecords,
   readManifest,
   RUNNER_IDENTITY,
   timeoutMs,
 } from "./runner.ts";
+import { MAX_WAIT_MS, Pacer, probe, readingOf, type Wait } from "./pacing.ts";
 import { BASELINE_MESSAGE } from "./checker/size.ts";
 import { type Clock, collaudo } from "./collaudo.ts";
 import { type Mailer, sendVerdictEmail } from "./email.ts";
 import { isObj } from "./workflow.ts";
+
+type HandBackReason = NonNullable<DoneMarker["reason"]>;
+
+const isHandBackReason = (v: unknown): v is HandBackReason =>
+  v === "paused_for_headroom" || v === "usage_limit";
 
 export interface RoutineOptions {
   gara: Gara;
@@ -81,12 +89,19 @@ const TOOLS = ["bun", "node", "npm", "python3", "git", "claude"];
 const MAKE_LOCAL_REPO =
   'cd cantiere && { [ -d .git ] || git init -q; } && for r in $(git remote); do git remote remove "$r"; done';
 
-/** What provisioning a cantiere needs, resolved once per gara. */
+/** What running a cantiere needs, resolved once per gara, and how far it has got. */
 interface Site {
   cantiere: Cantiere;
   template: Template;
   bundle: string;
   recordDir: string;
+  phases: { name: string; model: string }[];
+  claudeVersion: string;
+  /** The first work order, and the first phase of it, not yet recorded. */
+  next: { workOrder: number; phase: number };
+  /** Whether its archive holds what the worker holds. */
+  collected: boolean;
+  stopped: boolean;
 }
 
 async function provision(
@@ -130,6 +145,7 @@ async function provision(
     const [tool = "", version = ""] = line.split("\t");
     toolchain[tool] = version === "" ? null : version;
   }
+  site.claudeVersion = toolchain["claude"]?.split(" ")[0] ?? "";
   await Bun.write(
     join(recordDir, "provisioning.json"),
     `${JSON.stringify({ template: template.name, template_commit: head ?? null, toolchain }, null, 2)}\n`,
@@ -155,22 +171,21 @@ export async function listWorkOrders(
   );
 }
 
-/** What the phases of a bundle may take at most. */
-async function phaseTimeouts(bundle: string): Promise<number> {
-  const { phases } = await readManifest(bundle);
-  return phases.reduce((sum, p) => sum + timeoutMs(p.timeout), 0);
-}
-
 function parseMarker(text: string): DoneMarker | undefined {
   try {
     const v: unknown = JSON.parse(text);
     if (!isObj(v) || typeof v["dispatch"] !== "string") return undefined;
     const reason = v["reason"];
+    const next = v["next_phase"];
     return {
       dispatch: v["dispatch"],
       status: v["status"] === "complete" ? "complete" : "handed_back",
-      ...(reason === "paused_for_headroom" || reason === "usage_limit"
-        ? { reason }
+      ...(isHandBackReason(reason) ? { reason } : {}),
+      ...(typeof v["reset_at"] === "string" ? { reset_at: v["reset_at"] } : {}),
+      ...(isObj(next) &&
+      typeof next["index"] === "number" &&
+      typeof next["name"] === "string"
+        ? { next_phase: { index: next["index"], name: next["name"] } }
         : {}),
     };
   } catch {
@@ -209,7 +224,7 @@ async function collect(
   await call(
     fleet,
     sprite,
-    'git -C cantiere bundle create "$HOME/out/repo.bundle" --all',
+    'mkdir -p out/runs && touch out/phases.jsonl && git -C cantiere bundle create "$HOME/out/repo.bundle" --all',
   );
   await fleet.pull(sprite, "out/repo.bundle", join(recordDir, "repo.bundle"));
   await fleet.pull(sprite, "out/phases.jsonl", join(recordDir, "phases.jsonl"));
@@ -227,7 +242,17 @@ export interface RoutineState {
   } | null;
   completed: { cantiere: string; work_order: string }[];
   /** What the routine is waiting for, and until when. */
-  wait: { reason: string; until: string } | null;
+  wait: Wait | null;
+  /** Every wait on the seat's usage the routine has sat out. */
+  waits: {
+    cantiere: string;
+    work_order: string;
+    reason: HandBackReason;
+    from: string;
+    until: string;
+  }[];
+  /** The cantieri that ended before their work orders did, and why. */
+  stopped: Record<string, "usage_limit">;
   /** Why the routine stopped, when it did. */
   error: string | null;
 }
@@ -236,6 +261,8 @@ const emptyState = (): RoutineState => ({
   dispatched: null,
   completed: [],
   wait: null,
+  waits: [],
+  stopped: {},
   error: null,
 });
 
@@ -280,6 +307,32 @@ export function parseState(text: string): RoutineState {
   ) {
     state.wait = { reason: w["reason"], until: w["until"] };
   }
+  if (Array.isArray(v["waits"])) {
+    for (const entry of v["waits"] as unknown[]) {
+      if (
+        isObj(entry) &&
+        typeof entry["cantiere"] === "string" &&
+        typeof entry["work_order"] === "string" &&
+        isHandBackReason(entry["reason"]) &&
+        typeof entry["from"] === "string" &&
+        typeof entry["until"] === "string"
+      ) {
+        state.waits.push({
+          cantiere: entry["cantiere"],
+          work_order: entry["work_order"],
+          reason: entry["reason"],
+          from: entry["from"],
+          until: entry["until"],
+        });
+      }
+    }
+  }
+  const stopped = v["stopped"];
+  if (isObj(stopped)) {
+    for (const [id, cause] of Object.entries(stopped)) {
+      if (cause === "usage_limit") state.stopped[id] = cause;
+    }
+  }
   if (typeof v["error"] === "string") state.error = v["error"];
   return state;
 }
@@ -287,22 +340,41 @@ export function parseState(text: string): RoutineState {
 const START_RUNNER =
   'mkdir -p out && nohup bun collaudo/runner.js --dispatch collaudo/dispatch.json --bundle "$HOME/bundle" --repo "$HOME/cantiere" --out "$HOME/out" --token-file "$HOME/secrets/claude-token" > out/runner.log 2>&1 < /dev/null &';
 
+/**
+ * The order the cantieri start in, before any rotation: the grid, started one place in, so that
+ * the first to run is not always the first template's first workflow.
+ */
+const baseOrder = <T>(grid: T[]): T[] => [
+  ...grid.slice(1),
+  ...grid.slice(0, 1),
+];
+
+/** Round `round` (from 0) starts that many places further along the base order. */
+const roundOrder = <T>(base: T[], round: number): T[] => {
+  const shift = base.length === 0 ? 0 : round % base.length;
+  return [...base.slice(shift), ...base.slice(0, shift)];
+};
+
 /** Stamps the end of the gara into its `gara.json`, unless the archive already says when. */
-async function markEnded(archiveDir: string, at: Date): Promise<void> {
+async function markEnded(
+  archiveDir: string,
+  at: Date,
+  stopped: RoutineState["stopped"],
+): Promise<void> {
   const file = Bun.file(join(archiveDir, "gara.json"));
   if (!(await file.exists())) return;
   const meta: unknown = await file.json();
   if (!isObj(meta) || (meta["ended_at"] ?? null) !== null) return;
   await Bun.write(
     file,
-    `${JSON.stringify({ ...meta, ended_at: at.toISOString() }, null, 2)}\n`,
+    `${JSON.stringify({ ...meta, ended_at: at.toISOString(), stopped }, null, 2)}\n`,
   );
 }
 
 /**
- * Carries a gara through provisioning, then each work order on each cantiere in turn: dispatch,
- * wait for the done-marker, collect into the archive. Why it stopped, if it did, goes into the
- * state file.
+ * Carries a gara through provisioning, then its work orders round-robin over every cantiere, one
+ * phase at a time, pacing the shared seat. Each work order is dispatched, awaited and collected
+ * into the archive. Why it stopped, if it did, goes into the state file.
  */
 export async function runGara(options: RoutineOptions): Promise<void> {
   const state = emptyState();
@@ -322,6 +394,172 @@ export async function runGara(options: RoutineOptions): Promise<void> {
   }
 }
 
+/** Everything one dispatch of a work order needs to know about the gara. */
+interface Course {
+  options: RoutineOptions;
+  state: RoutineState;
+  save: () => Promise<unknown>;
+  clock: Clock;
+  pollMs: number;
+  pacer: Pacer;
+  workOrders: string[];
+  /** What the phases of each bundle may take at most. */
+  timeouts: Map<string, number>;
+}
+
+async function readRecords(recordDir: string) {
+  return parsePhaseRecords(
+    await Bun.file(join(recordDir, "phases.jsonl"))
+      .text()
+      .catch(() => ""),
+  );
+}
+
+async function dispatchOnce(
+  course: Course,
+  site: Site,
+  workOrder: string,
+  fromPhase: number,
+  attempt: number,
+): Promise<DoneMarker> {
+  const { options, state, save, clock, pacer } = course;
+  const { fleet } = options;
+  const { sprite } = site.cantiere;
+  const id = `${site.cantiere.id}:${workOrder}:${fromPhase}:${attempt}`;
+  state.dispatched = {
+    cantiere: site.cantiere.id,
+    work_order: workOrder,
+    phase: fromPhase,
+    id,
+  };
+  await save();
+  const dispatchFile = join(site.recordDir, "dispatch.json");
+  const dispatch: Dispatch = {
+    id,
+    work_order: workOrder,
+    from_phase: fromPhase,
+    utilisation: pacer.reading,
+  };
+  await Bun.write(dispatchFile, JSON.stringify(dispatch));
+  await fleet.push(sprite, dispatchFile, "collaudo/dispatch.json");
+  const deadline =
+    clock.now() + (course.timeouts.get(site.bundle) ?? 0) + WEDGE_GRACE_MS;
+  await call(fleet, sprite, START_RUNNER);
+  state.wait = {
+    reason: `awaiting the done-marker of ${id} from ${sprite}`,
+    until: new Date(deadline).toISOString(),
+  };
+  await save();
+  const marker = await awaitMarker(
+    fleet,
+    sprite,
+    id,
+    deadline,
+    clock,
+    course.pollMs,
+  );
+  await collect(fleet, sprite, site.recordDir);
+  site.collected = true;
+  const last = (await readRecords(site.recordDir)).at(-1);
+  if (last !== undefined) pacer.observe(readingOf(last));
+  state.dispatched = null;
+  state.wait = null;
+  await save();
+  return marker;
+}
+
+type Ending = "finished" | "stopped" | "ceiling";
+
+/**
+ * Takes one cantiere through one work order. A phase the gate held back is dispatched again after
+ * the reset, and so is one that hit the usage limit, but only once. Reports why it can't go on
+ * when it can't.
+ */
+async function carryOut(
+  course: Course,
+  site: Site,
+  workOrderIndex: number,
+): Promise<Ending> {
+  const { state, save, pacer } = course;
+  const workOrder = course.workOrders[workOrderIndex] ?? "";
+  let from = 0;
+  let attempt = 0;
+  let rerun = false;
+  for (;;) {
+    if (pacer.weeklyCeilingReached()) return "ceiling";
+    const marker = await dispatchOnce(course, site, workOrder, from, attempt++);
+    if (marker.status === "complete") {
+      state.completed.push({
+        cantiere: site.cantiere.id,
+        work_order: workOrder,
+      });
+      site.next = { workOrder: workOrderIndex + 1, phase: 0 };
+      await save();
+      return "finished";
+    }
+    const reason = marker.reason ?? "paused_for_headroom";
+    const index = marker.next_phase?.index ?? from;
+    site.next = { workOrder: workOrderIndex, phase: index + 1 };
+    if (pacer.weeklyCeilingReached()) return "ceiling";
+    if (reason === "usage_limit") {
+      if (rerun) return "stopped";
+      rerun = true;
+    }
+    if (pacer.untilReset(marker.reset_at) > MAX_WAIT_MS) return "stopped";
+    const waited = await pacer.waitForReset(
+      marker.reset_at,
+      `${site.cantiere.id} ${reason === "usage_limit" ? "hit the usage limit" : "waits for headroom"}`,
+    );
+    state.waits.push({
+      cantiere: site.cantiere.id,
+      work_order: workOrder,
+      reason,
+      ...waited,
+    });
+    await save();
+    from = index;
+  }
+}
+
+/** Ends a cantiere before its work orders are done: what it never ran is `not_run`. */
+async function stopSite(course: Course, site: Site): Promise<void> {
+  const { options, state, save } = course;
+  const { fleet } = options;
+  const { sprite } = site.cantiere;
+  if (site.next.workOrder >= course.workOrders.length) return;
+  if (!site.collected) {
+    await collect(fleet, sprite, site.recordDir);
+    site.collected = true;
+  }
+  const commit = (
+    await call(fleet, sprite, "git -C cantiere rev-parse HEAD")
+  ).trim();
+  const records = course.workOrders
+    .slice(site.next.workOrder)
+    .flatMap((workOrder, i) =>
+      site.phases.slice(i === 0 ? site.next.phase : 0).map((phase) =>
+        JSON.stringify(
+          notRunRecord({
+            work_order: workOrder,
+            phase: phase.name,
+            model: phase.model,
+            harness_version: site.claudeVersion,
+            commit,
+          }),
+        ),
+      ),
+    );
+  if (records.length > 0) {
+    await appendFile(
+      join(site.recordDir, "phases.jsonl"),
+      `${records.join("\n")}\n`,
+    );
+  }
+  site.stopped = true;
+  state.stopped[site.cantiere.id] = "usage_limit";
+  await save();
+}
+
 async function drive(
   options: RoutineOptions,
   state: RoutineState,
@@ -329,8 +567,9 @@ async function drive(
 ): Promise<void> {
   const { fleet, gara } = options;
   const clock = options.clock ?? realClock;
-  const pollMs = options.pollMs ?? 5000;
-  const sites: Site[] = cantieri(gara).map((cantiere) => {
+  const sites: Site[] = [];
+  const timeouts = new Map<string, number>();
+  for (const cantiere of cantieri(gara)) {
     const template = gara.templates.find((t) => t.name === cantiere.template);
     const bundle = options.bundles[cantiere.workflow];
     if (bundle === undefined) {
@@ -339,17 +578,22 @@ async function drive(
     if (template === undefined) {
       throw new GaraError([`${cantiere.id}: no template ${cantiere.template}`]);
     }
-    return {
+    const { phases } = await readManifest(bundle);
+    timeouts.set(
+      bundle,
+      phases.reduce((sum, p) => sum + timeoutMs(p.timeout), 0),
+    );
+    sites.push({
       cantiere,
       template,
       bundle,
       recordDir: join(options.archiveDir, "cantieri", cantiere.id),
-    };
-  });
-  const timeouts = new Map<string, number>();
-  for (const { bundle } of sites) {
-    if (!timeouts.has(bundle))
-      timeouts.set(bundle, await phaseTimeouts(bundle));
+      phases: phases.map((p) => ({ name: p.name, model: p.model })),
+      claudeVersion: "",
+      next: { workOrder: 0, phase: 0 },
+      collected: false,
+      stopped: false,
+    });
   }
   const workOrders = await listWorkOrders(
     options.blueprintDir,
@@ -369,60 +613,59 @@ async function drive(
     await provision(options, site, heads.get(site.template));
   }
 
-  for (const workOrder of workOrders) {
-    for (const { cantiere, bundle, recordDir } of sites) {
-      const { sprite } = cantiere;
-      const id = `${cantiere.id}:${workOrder}:0`;
-      state.dispatched = {
-        cantiere: cantiere.id,
-        work_order: workOrder,
-        phase: 0,
-        id,
-      };
-      await save();
-      const dispatchFile = join(recordDir, "dispatch.json");
-      const dispatch: Dispatch = {
-        id,
-        work_order: workOrder,
-        from_phase: 0,
-        utilisation: {},
-      };
-      await Bun.write(dispatchFile, JSON.stringify(dispatch));
-      await fleet.push(sprite, dispatchFile, "collaudo/dispatch.json");
-      const deadline =
-        clock.now() + (timeouts.get(bundle) ?? 0) + WEDGE_GRACE_MS;
-      await call(fleet, sprite, START_RUNNER);
-      state.wait = {
-        reason: `awaiting the done-marker of ${id} from ${sprite}`,
-        until: new Date(deadline).toISOString(),
-      };
-      await save();
-      const marker = await awaitMarker(
-        fleet,
-        sprite,
-        id,
-        deadline,
-        clock,
-        pollMs,
-      );
-      if (marker.status !== "complete") {
-        throw new Error(
-          `${sprite} handed back (${marker.reason ?? "unknown"}); pacing is not implemented`,
-        );
-      }
-      await collect(fleet, sprite, recordDir);
-      state.completed.push({ cantiere: cantiere.id, work_order: workOrder });
-      state.dispatched = null;
-      state.wait = null;
-      await save();
+  const base = baseOrder(sites);
+  const rounds = workOrders.map((_, round) => roundOrder(base, round));
+  await Bun.write(
+    join(options.archiveDir, "run-order.json"),
+    `${JSON.stringify(
+      {
+        base: base.map((s) => s.cantiere.id),
+        rounds: rounds.map((r) => r.map((s) => s.cantiere.id)),
+      },
+      null,
+      2,
+    )}\n`,
+  );
+
+  const pacer = new Pacer(clock, async (wait) => {
+    state.wait = wait;
+    await save();
+  });
+  pacer.observe(await probe(fleet));
+  const course: Course = {
+    options,
+    state,
+    save,
+    clock,
+    pollMs: options.pollMs ?? 5000,
+    pacer,
+    workOrders,
+    timeouts,
+  };
+
+  let ceiling = false;
+  for (const [round, order] of rounds.entries()) {
+    for (const site of order) {
+      if (ceiling || site.stopped) continue;
+      const ending = await carryOut(course, site, round);
+      if (ending === "stopped") await stopSite(course, site);
+      if (ending === "ceiling") ceiling = true;
+    }
+  }
+  if (ceiling) {
+    for (const site of sites) {
+      if (!site.stopped) await stopSite(course, site);
     }
   }
 
-  const attemptedWorkOrders = new Set(
-    workOrders.map((w) => workOrderNumber(w)),
-  );
-  for (const { cantiere, recordDir } of sites) {
+  for (const site of sites) {
+    const { cantiere, recordDir } = site;
     if (await Bun.file(join(recordDir, "collaudo.json")).exists()) continue;
+    const attemptedWorkOrders = new Set(
+      (await readRecords(recordDir))
+        .filter((r) => r.outcome !== "not_run")
+        .map((r) => workOrderNumber(r.work_order)),
+    );
     await collaudo({
       fleet,
       clock,
@@ -431,9 +674,10 @@ async function drive(
       attemptedWorkOrders,
       port: options.appPort ?? 8080,
       startPollMs: options.startPollMs ?? 1000,
+      gate: pacer,
     });
   }
-  await markEnded(options.archiveDir, new Date(clock.now()));
+  await markEnded(options.archiveDir, new Date(clock.now()), state.stopped);
   if (options.email !== undefined) {
     await sendVerdictEmail({
       archiveDir: options.archiveDir,

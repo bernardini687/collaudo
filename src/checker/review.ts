@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { call, type ExecResult, type Fleet } from "../fleet.ts";
+import type { Gate } from "../pacing.ts";
 import { summarise } from "../stream.ts";
 import { isObj } from "../workflow.ts";
 import {
@@ -116,10 +117,15 @@ function parseReview(text: string): Review {
 
 /**
  * One reviewer session on the worker, in a throwaway copy of the final repo (no history, only the
- * blueprint's spec), under its own clean config directory. Throws when the session fails or its
- * answer is invalid.
+ * blueprint's spec), under its own clean config directory. It waits out a closed five-hour gate,
+ * but the weekly ceiling doesn't bind it. Throws when the session fails or its answer is invalid.
  */
-export async function review(fleet: Fleet, sprite: string): Promise<Review> {
+export async function review(
+  fleet: Fleet,
+  sprite: string,
+  gate?: Gate,
+): Promise<Review> {
+  await gate?.openFiveHour();
   await call(
     fleet,
     sprite,
@@ -160,6 +166,7 @@ export async function review(fleet: Fleet, sprite: string): Promise<Review> {
   }
   if (run.timedOut) throw new Error("the review session timed out");
   const session = summarise(run.stdout);
+  gate?.observe(session.readings);
   if (session.results === 0 || session.resultFailed) {
     throw new Error(
       `the review session failed: ${session.summary || run.stderr.trim().slice(0, 200) || `exit ${run.code}`}`,
