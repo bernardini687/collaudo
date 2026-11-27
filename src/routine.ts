@@ -1,11 +1,13 @@
 import { mkdir, readdir, rm } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import {
   type Cantiere,
   cantieri,
   type Gara,
   GaraError,
+  scaffoldRepo,
   type Template,
+  workOrderNumber,
 } from "./gara.ts";
 import { CALL_MS, call, type Fleet } from "./fleet.ts";
 import {
@@ -51,9 +53,7 @@ const realClock: Clock = {
 
 /** The `owner/repo` a scaffold command names, read from GitHub's public API. */
 async function githubHead(template: Template): Promise<string | undefined> {
-  const repo = template.scaffold
-    .split(/\s+/u)
-    .find((word) => /^\w[\w.-]*\/\w[\w.-]*$/u.test(word));
+  const repo = scaffoldRepo(template);
   if (repo === undefined) return undefined;
   try {
     const response = await fetch(
@@ -145,10 +145,6 @@ async function listWorkOrders(options: RoutineOptions): Promise<string[]> {
     (f) => `blueprint/work-orders/${f}`,
   );
 }
-
-/** The leading number of a work order's file name. */
-const workOrderNumber = (path: string): number =>
-  Number(/^\d+/u.exec(basename(path))?.[0]);
 
 /** What the phases of a bundle may take at most. */
 async function phaseTimeouts(bundle: string): Promise<number> {

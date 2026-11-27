@@ -2,6 +2,7 @@
 import { buildBundle } from "./build.ts";
 import { renderWorkflow } from "./render.ts";
 import { buildRunner } from "./runner-build.ts";
+import { servePages } from "./serve.ts";
 import { codeload } from "./source.ts";
 import { suiteCommand, SUITE_USAGE } from "./suite/cli.ts";
 import { parseWorkflow, WorkflowError } from "./workflow.ts";
@@ -11,6 +12,7 @@ const USAGE = `Usage:
   collaudo render <workflow.yaml>
   collaudo build <workflow.yaml> <out-dir>
   collaudo build-runner <out-file>
+  collaudo serve <gare-dir> <commit> [port]
   ${SUITE_USAGE}`;
 
 async function main(args: string[]): Promise<void> {
@@ -41,6 +43,15 @@ async function main(args: string[]): Promise<void> {
       await buildRunner(file);
       console.log(`runner written to ${file}`);
       return;
+    case "serve": {
+      if (out === undefined) throw new Error(USAGE);
+      const server = servePages(
+        { root: file, commit: out },
+        Number(args[3] ?? 8080),
+      );
+      console.log(`serving ${file} on port ${server.port}`);
+      return;
+    }
     default:
       throw new Error(USAGE);
   }

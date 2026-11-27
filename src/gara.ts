@@ -11,6 +11,17 @@ export interface Template {
   scaffold: string;
 }
 
+/** The `owner/repo` a scaffold command names, if any. */
+export function scaffoldRepo(template: Template): string | undefined {
+  return template.scaffold
+    .split(/\s+/u)
+    .find((word) => /^\w[\w.-]*\/\w[\w.-]*$/u.test(word));
+}
+
+/** The leading number of a work order's file name. */
+export const workOrderNumber = (path: string): number =>
+  Number(/^\d+/u.exec(basename(path))?.[0]);
+
 export interface Gara {
   name: string;
   blueprint: { name: string; tag: string };
