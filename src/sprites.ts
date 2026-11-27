@@ -51,6 +51,8 @@ export interface SpritesApi {
       duration: string,
     ): Promise<{ next(): Promise<unknown> }>;
     updateURLSettings(settings: { auth: string }): Promise<void>;
+    listServices(): Promise<{ name: string }[]>;
+    deleteService(name: string): Promise<void>;
   };
   getSprite(
     name: string,
@@ -303,7 +305,13 @@ export function spritesFleet(options: SpritesFleetOptions): Fleet {
         `registering ${service.name} on ${name}`,
         callMs,
         async () => {
-          const stream = await client.sprite(name).createService(
+          const sprite = client.sprite(name);
+          // Creating over a Service only updates its definition: the old process keeps running, or stays dead.
+          const present = await sprite.listServices();
+          if (present.some((s) => s.name === service.name)) {
+            await sprite.deleteService(service.name);
+          }
+          const stream = await sprite.createService(
             service.name,
             {
               cmd: "bash",

@@ -70,6 +70,16 @@ function fakeSdk(home: string) {
       },
       readFile: (path: string) => readFile(resolveIn(path)),
     }),
+    listServices: () =>
+      Promise.resolve(services.map((s) => ({ name: s.name }))),
+    deleteService(service: string) {
+      calls.push(`delete service ${service}`);
+      services.splice(
+        services.findIndex(({ name: n }) => n === service),
+        1,
+      );
+      return Promise.resolve();
+    },
     createService(service: string, config: Record<string, unknown>) {
       services.push({ name: service, config });
       return Promise.resolve({ next: () => Promise.resolve(null) });
@@ -273,6 +283,18 @@ describe("services", () => {
     expect(args).toHaveLength(1);
     const script = await readFile(args[0] ?? "", "utf8");
     expect(script).toContain("echo a,b && exec sleep 1");
+  });
+
+  test("registering a Service again replaces the running one, so it restarts with the new definition", async () => {
+    const f = fleet();
+    const service = { name: "routine", cmd: "bash", args: ["-c", "true"] };
+    await f.registerService("collaudo-main", service);
+    await f.registerService("collaudo-main", {
+      ...service,
+      args: ["-c", "false"],
+    });
+    expect(sdk.services.map((s) => s.name)).toEqual(["routine"]);
+    expect(sdk.calls).toContain("delete service routine");
   });
 
   test("a Service without a port has no httpPort", async () => {
