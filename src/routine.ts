@@ -15,6 +15,7 @@ import {
   RUNNER_IDENTITY,
   timeoutMs,
 } from "./runner.ts";
+import { BASELINE_MESSAGE } from "./checker/size.ts";
 import { type Clock, collaudo } from "./collaudo.ts";
 import { isObj } from "./workflow.ts";
 
@@ -110,7 +111,7 @@ async function provision(
   await call(
     fleet,
     sprite,
-    `cd cantiere && git add -A && git ${RUNNER_IDENTITY.join(" ")} commit -q --allow-empty --no-verify -m "collaudo: baseline"`,
+    `cd cantiere && git add -A && git ${RUNNER_IDENTITY.join(" ")} commit -q --allow-empty --no-verify -m "${BASELINE_MESSAGE}"`,
   );
 
   const versions = await call(

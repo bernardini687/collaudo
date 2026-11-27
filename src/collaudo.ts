@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { runChecker } from "./checker/index.ts";
 import { call, type Fleet } from "./fleet.ts";
 import { MAIN_SPRITE } from "./gara.ts";
 import { foldGrid, type TestResult } from "./suite/fold.ts";
@@ -105,8 +106,8 @@ async function runSuiteOnMain(options: CollaudoOptions): Promise<TestResult[]> {
 }
 
 /**
- * The first part of a cantiere's collaudo: start its app, judge it with the hidden suite, record
- * the result, then take the Claude token off the worker and open its URL.
+ * A cantiere's collaudo: start its app, judge it with the hidden suite, apply the shared checker,
+ * record the result, then take the Claude token off the worker and open its URL.
  */
 export async function collaudo(options: CollaudoOptions): Promise<void> {
   const { fleet, sprite } = options;
@@ -117,6 +118,11 @@ export async function collaudo(options: CollaudoOptions): Promise<void> {
     started,
     attemptedWorkOrders: options.attemptedWorkOrders,
   });
+  const checker = await runChecker({
+    fleet,
+    sprite,
+    recordDir: options.recordDir,
+  });
   await Bun.write(
     join(options.recordDir, "collaudo.json"),
     `${JSON.stringify(
@@ -126,6 +132,7 @@ export async function collaudo(options: CollaudoOptions): Promise<void> {
         last_line: started ? null : await lastLine(fleet, sprite),
         results,
         stories,
+        checker,
       },
       null,
       2,
