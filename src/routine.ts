@@ -142,11 +142,14 @@ async function provision(
   });
 }
 
-async function listWorkOrders(options: RoutineOptions): Promise<string[]> {
-  const files = (await readdir(join(options.blueprintDir, "work-orders")))
+/** The blueprint's work orders a gara attempts, as paths inside a cantiere. */
+export async function listWorkOrders(
+  blueprintDir: string,
+  limit: Gara["workOrders"],
+): Promise<string[]> {
+  const files = (await readdir(join(blueprintDir, "work-orders")))
     .filter((f) => f.endsWith(".md"))
     .toSorted();
-  const limit = options.gara.workOrders;
   return (limit === "all" ? files : files.slice(0, limit)).map(
     (f) => `blueprint/work-orders/${f}`,
   );
@@ -214,7 +217,8 @@ async function collect(
   await fleet.pull(sprite, "out/runs", join(recordDir, "transcripts"));
 }
 
-interface State {
+/** The routine's state file: what is in flight, what is done, and what it is waiting for. */
+export interface RoutineState {
   dispatched: {
     cantiere: string;
     work_order: string;
@@ -222,10 +226,75 @@ interface State {
     id: string;
   } | null;
   completed: { cantiere: string; work_order: string }[];
+  /** What the routine is waiting for, and until when. */
+  wait: { reason: string; until: string | null } | null;
+  /** Why the routine stopped, when it did. */
+  error: string | null;
+}
+
+export function parseState(text: string): RoutineState {
+  const state: RoutineState = {
+    dispatched: null,
+    completed: [],
+    wait: null,
+    error: null,
+  };
+  const v: unknown = JSON.parse(text);
+  if (!isObj(v)) return state;
+  const d = v["dispatched"];
+  if (
+    isObj(d) &&
+    typeof d["cantiere"] === "string" &&
+    typeof d["work_order"] === "string" &&
+    typeof d["phase"] === "number" &&
+    typeof d["id"] === "string"
+  ) {
+    state.dispatched = {
+      cantiere: d["cantiere"],
+      work_order: d["work_order"],
+      phase: d["phase"],
+      id: d["id"],
+    };
+  }
+  if (Array.isArray(v["completed"])) {
+    for (const c of v["completed"] as unknown[]) {
+      if (
+        isObj(c) &&
+        typeof c["cantiere"] === "string" &&
+        typeof c["work_order"] === "string"
+      ) {
+        state.completed.push({
+          cantiere: c["cantiere"],
+          work_order: c["work_order"],
+        });
+      }
+    }
+  }
+  const w = v["wait"];
+  if (isObj(w) && typeof w["reason"] === "string") {
+    state.wait = {
+      reason: w["reason"],
+      until: typeof w["until"] === "string" ? w["until"] : null,
+    };
+  }
+  if (typeof v["error"] === "string") state.error = v["error"];
+  return state;
 }
 
 const START_RUNNER =
   'mkdir -p out && nohup bun collaudo/runner.js --dispatch collaudo/dispatch.json --bundle "$HOME/bundle" --repo "$HOME/cantiere" --out "$HOME/out" --token-file "$HOME/secrets/claude-token" > out/runner.log 2>&1 < /dev/null &';
+
+/** Stamps the end of the gara into its `gara.json`, unless the archive already says when. */
+async function markEnded(archiveDir: string, at: Date): Promise<void> {
+  const file = Bun.file(join(archiveDir, "gara.json"));
+  if (!(await file.exists())) return;
+  const meta: unknown = await file.json();
+  if (!isObj(meta) || (meta["ended_at"] ?? null) !== null) return;
+  await Bun.write(
+    file,
+    `${JSON.stringify({ ...meta, ended_at: at.toISOString() }, null, 2)}\n`,
+  );
+}
 
 /**
  * Carries a gara through provisioning, then each work order on each cantiere in turn: dispatch,
@@ -256,8 +325,11 @@ export async function runGara(options: RoutineOptions): Promise<void> {
     if (!timeouts.has(bundle))
       timeouts.set(bundle, await phaseTimeouts(bundle));
   }
-  const workOrders = await listWorkOrders(options);
-  const state: State = { dispatched: null, completed: [] };
+  const workOrders = await listWorkOrders(
+    options.blueprintDir,
+    gara.workOrders,
+  );
+  const state = parseState("{}");
   const save = () =>
     Bun.write(
       join(options.archiveDir, "state.json"),
@@ -303,6 +375,11 @@ export async function runGara(options: RoutineOptions): Promise<void> {
       const deadline =
         clock.now() + (timeouts.get(bundle) ?? 0) + WEDGE_GRACE_MS;
       await call(fleet, sprite, START_RUNNER);
+      state.wait = {
+        reason: `awaiting the done-marker of ${id} from ${sprite}`,
+        until: new Date(deadline).toISOString(),
+      };
+      await save();
       const marker = await awaitMarker(
         fleet,
         sprite,
@@ -319,6 +396,7 @@ export async function runGara(options: RoutineOptions): Promise<void> {
       await collect(fleet, sprite, recordDir);
       state.completed.push({ cantiere: cantiere.id, work_order: workOrder });
       state.dispatched = null;
+      state.wait = null;
       await save();
     }
   }
@@ -338,6 +416,7 @@ export async function runGara(options: RoutineOptions): Promise<void> {
       startPollMs: options.startPollMs ?? 1000,
     });
   }
+  await markEnded(options.archiveDir, new Date(clock.now()));
   if (options.email !== undefined) {
     await sendVerdictEmail({
       archiveDir: options.archiveDir,

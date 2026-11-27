@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { appendFile, cp, mkdir, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { startHeartbeat } from "./heartbeat.ts";
 import { isObj } from "./workflow.ts";
 import {
   parseReading,
@@ -264,34 +265,6 @@ async function readRecords(file: string): Promise<PhaseRecord[]> {
   );
 }
 
-async function startHeartbeat(
-  options: NonNullable<RunnerOptions["heartbeat"]>,
-): Promise<() => Promise<void>> {
-  const call = (method: string, path: string, body?: string) =>
-    exec(
-      [
-        options.command,
-        "curl",
-        "-X",
-        method,
-        path,
-        ...(body === undefined
-          ? []
-          : ["-H", "Content-Type: application/json", "-d", body]),
-      ],
-      process.cwd(),
-    ).catch(() => {});
-  const renew = '{"expire":"5m"}';
-  await call("POST", "/v1/tasks", '{"name":"cantiere","expire":"5m"}');
-  const timer = setInterval(() => {
-    void call("PUT", "/v1/tasks/cantiere", renew);
-  }, options.intervalMs);
-  return async () => {
-    clearInterval(timer);
-    await call("DELETE", "/v1/tasks/cantiere");
-  };
-}
-
 async function installBundle(bundle: string, config: string): Promise<void> {
   await rm(config, { recursive: true, force: true });
   await mkdir(config, { recursive: true });
@@ -473,7 +446,7 @@ export async function runDispatch(options: RunnerOptions): Promise<DoneMarker> {
   const release =
     options.heartbeat === undefined
       ? undefined
-      : await startHeartbeat(options.heartbeat);
+      : await startHeartbeat({ task: "cantiere", ...options.heartbeat });
   try {
     const done = await runPhases(options);
     await Bun.write(`${marker}.tmp`, `${JSON.stringify(done)}\n`);

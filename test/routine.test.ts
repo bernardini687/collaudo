@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readFile, stat } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { GaraError, MAIN_SPRITE } from "../src/gara.ts";
 import { FakeMailer, rejection } from "./harness.ts";
@@ -60,6 +60,22 @@ describe("a local gara of one cantiere and one work order", () => {
           work_order: "blueprint/work-orders/01-first.md",
         },
       ],
+      wait: null,
+      error: null,
+    });
+  });
+
+  test("stamps the end of the gara into the archive launch started", async () => {
+    const { run, archiveDir } = await rig.setup(SCAFFOLD);
+    await mkdir(archiveDir, { recursive: true });
+    await writeFile(
+      join(archiveDir, "gara.json"),
+      JSON.stringify({ torn_down: false, ended_at: null }),
+    );
+    await run();
+    expect(await readJson(join(archiveDir, "gara.json"))).toEqual({
+      torn_down: false,
+      ended_at: expect.stringMatching(/^2\d{3}-/u) as unknown,
     });
   });
 

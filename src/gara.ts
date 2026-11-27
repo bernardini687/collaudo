@@ -43,6 +43,16 @@ export interface Cantiere {
   sprite: string;
 }
 
+/** Where a gara's archive lives on the main Sprite. */
+export function archiveDirOf(name: string): string {
+  if (!/^[\w-]+$/u.test(name)) {
+    throw new GaraError([
+      `name: ${JSON.stringify(name)} must be letters, digits, hyphens and underscores`,
+    ]);
+  }
+  return `gare/${name}`;
+}
+
 export class GaraError extends Error {
   readonly problems: string[];
   constructor(problems: string[]) {

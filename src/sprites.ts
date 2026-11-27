@@ -1,0 +1,369 @@
+import { mkdir, stat } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { ExecError, SpritesClient } from "@fly/sprites";
+import {
+  CALL_MS,
+  type ExecOptions,
+  type ExecResult,
+  type FetchResult,
+  type Fleet,
+} from "./fleet.ts";
+import { MAIN_SPRITE, SPRITE_PREFIX } from "./gara.ts";
+
+/**
+ * The slice of `@fly/sprites` the adapter uses. It is declared here so a test can stand in for
+ * the SDK, and so nothing here can hold a whole `Sprite` object: it embeds the token.
+ */
+export interface SpritesApi {
+  createSprite(
+    name: string,
+    options: { labels: string[]; waitForCapacity: boolean },
+  ): Promise<unknown>;
+  sprite(name: string): {
+    execFile(
+      file: string,
+      args: string[],
+      options: { cwd: string; signal: AbortSignal },
+    ): Promise<{
+      stdout: string | Buffer;
+      stderr: string | Buffer;
+      exitCode: number;
+    }>;
+    filesystem(workingDir: string): {
+      writeFile(
+        path: string,
+        data: Buffer,
+        options?: { mode?: number },
+      ): Promise<void>;
+      readFile(path: string, encoding: null): Promise<Buffer>;
+    };
+    createService(
+      name: string,
+      config: {
+        cmd: string;
+        args: string[];
+        dir: string;
+        httpPort?: number;
+      },
+      duration: string,
+    ): Promise<{ next(): Promise<unknown> }>;
+    updateURLSettings(settings: { auth: string }): Promise<void>;
+  };
+  getSprite(
+    name: string,
+  ): Promise<{ url?: string | undefined; lastWarmingAt?: Date | undefined }>;
+  deleteSprite(name: string): Promise<void>;
+  listAllSprites(prefix: string): Promise<{ name: string }[]>;
+}
+
+export interface SpritesFleetOptions {
+  /** The org token, scoped by name prefix. */
+  token: string;
+  client?: SpritesApi;
+  /** The Sprite's home directory, where every remote path and every command starts. */
+  home?: string;
+  /** What an API call may take; file transfers and creation get longer. */
+  callMs?: number;
+}
+
+const SPRITE_HOME = "/home/sprite";
+const TRANSFER_DIR = ".collaudo-transfer";
+const SERVICE_DIR = ".collaudo-services";
+/** Creation may wait for capacity; transfers move whole bundles. */
+const CREATE_MS = 150_000;
+const TRANSFER_MS = 300_000;
+const SERVICE_START = "2s";
+
+/** Keeps `~/bin` first, where launch ships the `collaudo` command. */
+const WRAPPER = 'export PATH="$HOME/bin:$PATH"; exec "$@"';
+
+const quote = (word: string): string => `'${word.replaceAll("'", `'\\''`)}'`;
+
+async function localTar(args: string[], stdin?: Buffer): Promise<Buffer> {
+  const proc = Bun.spawn(["tar", ...args], {
+    env: { ...process.env, COPYFILE_DISABLE: "1" },
+    stdin: stdin ?? "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).bytes(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  if (code !== 0) throw new Error(`tar ${args[0] ?? ""} failed: ${err.trim()}`);
+  return Buffer.from(out);
+}
+
+const named = (name: string): string => {
+  if (!name.startsWith(SPRITE_PREFIX)) {
+    throw new Error(
+      `refusing to act on "${name}": Sprite names must start with ${SPRITE_PREFIX}`,
+    );
+  }
+  return name;
+};
+
+const transferName = (): string => `${TRANSFER_DIR}/${crypto.randomUUID()}.tar`;
+
+/** The production fleet: every operation of the routine on a real Sprite, through the SDK. */
+export function spritesFleet(options: SpritesFleetOptions): Fleet {
+  const { token } = options;
+  const client: SpritesApi = options.client ?? new SpritesClient(token);
+  const home = options.home ?? SPRITE_HOME;
+  const callMs = options.callMs ?? CALL_MS;
+
+  const scrub = (error: unknown): Error =>
+    new Error(
+      (error instanceof Error ? error.message : String(error)).replaceAll(
+        token,
+        "[token]",
+      ),
+    );
+
+  async function limited<T>(
+    what: string,
+    ms: number,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error(`${what} timed out after ${ms} ms`));
+      }, ms);
+    });
+    try {
+      return await Promise.race([run(), deadline]);
+    } catch (error) {
+      throw scrub(error);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const remote = (path: string): string =>
+    path.startsWith("/") ? path : join(home, path);
+
+  async function exec(
+    name: string,
+    cmd: string[],
+    { timeoutMs }: ExecOptions,
+  ): Promise<ExecResult> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        resolve("timeout");
+      }, timeoutMs);
+    });
+    const run = client
+      .sprite(named(name))
+      .execFile("bash", ["-c", WRAPPER, "collaudo-exec", ...cmd], {
+        cwd: home,
+        signal: controller.signal,
+      })
+      .then(
+        (r): ExecResult => ({
+          code: r.exitCode,
+          stdout: String(r.stdout),
+          stderr: String(r.stderr),
+          timedOut: false,
+        }),
+        (error: unknown): ExecResult => {
+          if (error instanceof ExecError) {
+            return {
+              code: error.exitCode,
+              stdout: String(error.stdout),
+              stderr: String(error.stderr),
+              timedOut: false,
+            };
+          }
+          throw scrub(error);
+        },
+      );
+    try {
+      const outcome = await Promise.race([run, deadline]);
+      if (outcome !== "timeout") return outcome;
+      run.catch(() => {});
+      return { code: -1, stdout: "", stderr: "", timedOut: true };
+    } catch (error) {
+      if (controller.signal.aborted) {
+        return { code: -1, stdout: "", stderr: "", timedOut: true };
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const sh = (name: string, script: string): Promise<ExecResult> =>
+    exec(name, ["bash", "-c", script], { timeoutMs: callMs });
+
+  async function shOrThrow(name: string, script: string): Promise<string> {
+    const run = await sh(name, script);
+    if (run.timedOut || run.code !== 0) {
+      throw new Error(
+        `${name}: ${run.timedOut ? "timed out" : `exit ${run.code}`}: ${script}\n${run.stderr}`,
+      );
+    }
+    return run.stdout;
+  }
+
+  async function write(
+    name: string,
+    path: string,
+    data: Buffer,
+    mode?: number,
+  ): Promise<void> {
+    await limited(`writing ${path} on ${name}`, TRANSFER_MS, () =>
+      client
+        .sprite(named(name))
+        .filesystem(home)
+        .writeFile(remote(path), data, mode === undefined ? {} : { mode }),
+    );
+  }
+
+  const read = (name: string, path: string): Promise<Buffer> =>
+    limited(`reading ${path} from ${name}`, TRANSFER_MS, () =>
+      client.sprite(named(name)).filesystem(home).readFile(remote(path), null),
+    );
+
+  async function access(name: string): Promise<{ url: string; token: string }> {
+    const info = await limited(`reading ${name}`, callMs, () =>
+      client.getSprite(named(name)),
+    );
+    if (info.url === undefined) throw new Error(`${name} has no URL`);
+    return { url: info.url, token };
+  }
+
+  return {
+    async create(name, labels) {
+      named(name);
+      if (labels.includes(MAIN_SPRITE) && name !== MAIN_SPRITE) {
+        throw new Error(`${name} must not carry the ${MAIN_SPRITE} label`);
+      }
+      await limited(`creating ${name}`, CREATE_MS, () =>
+        client.createSprite(name, { labels, waitForCapacity: true }),
+      );
+    },
+
+    async exists(name) {
+      named(name);
+      const found = await limited(`listing ${name}`, callMs, () =>
+        client.listAllSprites(name),
+      );
+      return found.some((sprite) => sprite.name === name);
+    },
+
+    exec,
+
+    async push(name, local, remotePath, pushOptions = {}) {
+      named(name);
+      if ((await stat(local)).isDirectory()) {
+        const tmp = transferName();
+        await write(name, tmp, await localTar(["-cf", "-", "-C", local, "."]));
+        await shOrThrow(
+          name,
+          `mkdir -p ${quote(remotePath)} && tar -xf ${quote(tmp)} -C ${quote(remotePath)}; code=$?; rm -f ${quote(tmp)}; exit $code`,
+        );
+        return;
+      }
+      await write(
+        name,
+        remotePath,
+        Buffer.from(await Bun.file(local).arrayBuffer()),
+        pushOptions.mode,
+      );
+    },
+
+    async pull(name, remotePath, local) {
+      named(name);
+      const isDirectory =
+        (await sh(name, `test -d ${quote(remotePath)}`)).code === 0;
+      if (!isDirectory) {
+        await mkdir(dirname(local), { recursive: true });
+        await Bun.write(local, await read(name, remotePath));
+        return;
+      }
+      const tmp = transferName();
+      await shOrThrow(
+        name,
+        `mkdir -p ${TRANSFER_DIR} && tar -cf ${quote(tmp)} -C ${quote(remotePath)} .`,
+      );
+      try {
+        const tar = await read(name, tmp);
+        await mkdir(local, { recursive: true });
+        await localTar(["-xf", "-", "-C", local], tar);
+      } finally {
+        await sh(name, `rm -f ${quote(tmp)}`).catch(() => {});
+      }
+    },
+
+    async registerService(name, service) {
+      named(name);
+      const script = `${SERVICE_DIR}/${service.name}.sh`;
+      const body = [
+        "#!/bin/bash",
+        `cd ${quote(home)}`,
+        'export PATH="$HOME/bin:$PATH"',
+        `exec ${[service.cmd, ...service.args].map((w) => quote(w)).join(" ")}`,
+        "",
+      ].join("\n");
+      await write(name, script, Buffer.from(body), 0o755);
+      await limited(
+        `registering ${service.name} on ${name}`,
+        callMs,
+        async () => {
+          const stream = await client.sprite(name).createService(
+            service.name,
+            {
+              cmd: "bash",
+              args: [remote(script)],
+              dir: home,
+              ...(service.port === undefined ? {} : { httpPort: service.port }),
+            },
+            SERVICE_START,
+          );
+          while ((await stream.next()) !== null) {
+            // The stream ends once the Service has started.
+          }
+        },
+      );
+    },
+
+    async setUrlAuth(name, auth) {
+      await limited(`setting URL auth of ${name}`, callMs, () =>
+        client.sprite(named(name)).updateURLSettings({ auth }),
+      );
+    },
+
+    async fetchUrl(name, path, { timeoutMs }): Promise<FetchResult> {
+      const { url } = await access(name);
+      try {
+        const response = await fetch(`${url.replace(/\/$/u, "")}${path}`, {
+          headers: { authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        return { status: response.status, body: await response.text() };
+      } catch (error) {
+        throw scrub(error);
+      }
+    },
+
+    access,
+
+    async liveness(name) {
+      const info = await limited(`reading ${name}`, callMs, () =>
+        client.getSprite(named(name)),
+      );
+      return { lastWarmingAt: info.lastWarmingAt };
+    },
+
+    async destroy(name) {
+      await limited(`destroying ${name}`, callMs, () =>
+        client.deleteSprite(named(name)),
+      );
+    },
+  };
+}

@@ -12,7 +12,7 @@ interface FakeSprite {
   home: string;
   token: string;
   isPublic: boolean;
-  services: { proc: Bun.Subprocess; port: number }[];
+  services: { proc: Bun.Subprocess; port: number | undefined }[];
   server: Bun.Server<undefined>;
   lastWarmingAt: Date | undefined;
 }
@@ -52,6 +52,10 @@ export class FakeFleet implements Fleet {
     return [...this.#sprites.keys()];
   }
 
+  exists(name: string): Promise<boolean> {
+    return Promise.resolve(this.#sprites.has(name));
+  }
+
   async create(name: string, labels: string[]): Promise<void> {
     if (!name.startsWith(SPRITE_PREFIX)) {
       throw new Error(`the org token is limited to ${SPRITE_PREFIX}: ${name}`);
@@ -83,7 +87,7 @@ export class FakeFleet implements Fleet {
     if (!sprite.isPublic && bearer !== `Bearer ${sprite.token}`) {
       return new Response("unauthorized", { status: 401 });
     }
-    const service = sprite.services[0];
+    const service = sprite.services.find((s) => s.port !== undefined);
     if (service === undefined)
       return new Response("no service", { status: 502 });
     const { pathname, search } = new URL(request.url);
@@ -152,12 +156,14 @@ export class FakeFleet implements Fleet {
 
   registerService(
     name: string,
-    service: { name: string; cmd: string; args: string[]; port: number },
+    service: { name: string; cmd: string; args: string[]; port?: number },
   ): Promise<void> {
     const sprite = this.#sprite(name);
     const proc = Bun.spawn([service.cmd, ...service.args], {
       cwd: sprite.home,
-      env: this.#envWith({ PORT: String(service.port) }),
+      env: this.#envWith(
+        service.port === undefined ? {} : { PORT: String(service.port) },
+      ),
       stdin: "ignore",
       stdout: "ignore",
       stderr: "ignore",

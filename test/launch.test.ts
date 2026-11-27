@@ -1,0 +1,321 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { hashDir } from "../src/hash.ts";
+import { launch, type LaunchOptions } from "../src/launch.ts";
+import { MAIN_SPRITE } from "../src/gara.ts";
+import { FakeFleet } from "./fake-fleet.ts";
+import { rejection } from "./harness.ts";
+
+const REPO_ROOT = join(import.meta.dir, "..");
+
+const WORKFLOW = `
+name: b
+harness: claude-code
+skills:
+  implement: built-in
+phases:
+  - { name: implement, prompt: "/implement {work_order}", model: m, effort: medium, timeout: 1m, steering: "", guards: {} }
+`;
+
+const CONFIG = `
+name: gara-1
+blueprint: kanban@v1
+templates:
+  - { name: tmpl, scaffold: "echo hi > README.md" }
+workflows: [workflows/b.yaml]
+repetitions: 1
+work_orders: 2
+foreword: Hello
+`;
+
+/** A fleet that records what it is asked to register instead of running it. */
+class RecordingFleet extends FakeFleet {
+  readonly created: { name: string; labels: string[] }[] = [];
+  readonly services: {
+    sprite: string;
+    service: { name: string; args: string[]; port?: number | undefined };
+  }[] = [];
+
+  override async create(name: string, labels: string[]): Promise<void> {
+    await super.create(name, labels);
+    this.created.push({ name, labels });
+  }
+
+  override registerService(
+    sprite: string,
+    service: { name: string; cmd: string; args: string[]; port?: number },
+  ): Promise<void> {
+    this.services.push({ sprite, service });
+    return Promise.resolve();
+  }
+}
+
+const git = async (cwd: string, ...args: string[]): Promise<string> => {
+  const proc = Bun.spawn(
+    ["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args],
+    { cwd, stdout: "pipe", stderr: "pipe" },
+  );
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  if (code !== 0) throw new Error(`git ${args.join(" ")}: ${err}`);
+  return out.trim();
+};
+
+let dir = "";
+let repo = "";
+let fleet = new RecordingFleet("/nonexistent");
+let options: LaunchOptions;
+
+const write = async (root: string, path: string, text: string) => {
+  await mkdir(join(root, path, ".."), { recursive: true });
+  await writeFile(join(root, path), text);
+};
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "launch-"));
+  repo = join(dir, "repo");
+  await mkdir(repo);
+  await git(repo, "init", "-q", "-b", "main");
+  await git(
+    repo,
+    "remote",
+    "add",
+    "origin",
+    "git@github.com:someone/collaudo.git",
+  );
+  await cp(join(REPO_ROOT, "base"), join(repo, "base"), { recursive: true });
+  await write(repo, "src/index.ts", "console.log('collaudo');\n");
+  await write(repo, "assets/signature.png", "png");
+  await write(repo, "test/never-shipped.test.ts", "// tests stay home\n");
+  await write(repo, "package.json", '{"name":"t","private":true}\n');
+  await write(repo, "workflows/b.yaml", WORKFLOW);
+  await write(repo, "blueprints/kanban/spec.md", "the spec\n");
+  await write(repo, "blueprints/kanban/work-orders/01-first.md", "wo one\n");
+  await write(repo, "blueprints/kanban/work-orders/02-second.md", "wo two\n");
+  await write(repo, "blueprints/kanban/work-orders/03-third.md", "wo three\n");
+  Bun.spawnSync(["bun", "install"], {
+    cwd: repo,
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  await git(repo, "add", "-A");
+  await git(repo, "commit", "-q", "-m", "init");
+  await git(repo, "tag", "v1");
+
+  await writeFile(join(dir, "gara.yaml"), CONFIG);
+  await writeFile(join(dir, "claude-token"), "claude-secret\n");
+  await writeFile(join(dir, "sprites-token"), "sprites-secret\n");
+  await writeFile(join(dir, "recipient"), "author@example.test\n");
+  fleet = new RecordingFleet(join(dir, "fleet"));
+  options = {
+    garaFile: join(dir, "gara.yaml"),
+    repoDir: repo,
+    fleet,
+    secrets: {
+      claudeTokenFile: join(dir, "claude-token"),
+      spritesTokenFile: join(dir, "sprites-token"),
+      recipientFile: join(dir, "recipient"),
+    },
+    source: { fetch: () => Promise.reject(new Error("offline")) },
+    now: () => new Date("2026-11-27T21:00:00Z"),
+  };
+});
+
+afterEach(async () => {
+  await fleet.destroyAll();
+  await rm(dir, { recursive: true, force: true });
+});
+
+const main = () => fleet.home(MAIN_SPRITE);
+const failure = async (attempt: Promise<unknown>): Promise<string> => {
+  const error = await rejection(attempt);
+  return error instanceof Error ? error.message : "";
+};
+
+describe("refusals, before anything reaches a Sprite", () => {
+  test("a dirty working tree", async () => {
+    await write(repo, "src/stray.ts", "oops\n");
+    expect(await failure(launch(options))).toMatch(/uncommitted|dirty/u);
+    expect(fleet.names()).toEqual([]);
+  });
+
+  test("a workflow that does not validate", async () => {
+    await write(repo, "workflows/b.yaml", "name: b\n");
+    await git(repo, "commit", "-qam", "break");
+    expect(await failure(launch(options))).not.toBe("");
+    expect(fleet.names()).toEqual([]);
+  });
+
+  test("a blueprint tag that does not exist", async () => {
+    await writeFile(options.garaFile, CONFIG.replace("kanban@v1", "kanban@v9"));
+    expect(await failure(launch(options))).toMatch(/v9/u);
+    expect(fleet.names()).toEqual([]);
+  });
+
+  test("a missing secret file", async () => {
+    await rm(join(dir, "recipient"));
+    expect(await failure(launch(options))).toMatch(/recipient/u);
+    expect(fleet.names()).toEqual([]);
+  });
+
+  test("a gara whose archive is already on the main Sprite", async () => {
+    await launch(options);
+    expect(await failure(launch(options))).toMatch(/already/u);
+  });
+});
+
+describe("a launch that fails part-way", () => {
+  test("takes its archive off the main Sprite again, so it can be launched afresh", async () => {
+    const push = fleet.push.bind(fleet);
+    let broken = true;
+    fleet.push = (sprite, local, remote, pushOptions) =>
+      broken && remote.startsWith("secrets/")
+        ? Promise.reject(new Error("the Sprite went away"))
+        : push(sprite, local, remote, pushOptions);
+    expect(await failure(launch(options))).toMatch(/went away/u);
+    expect(
+      await stat(join(main(), "gare", "gara-1")).catch(() => null),
+    ).toBeNull();
+    broken = false;
+    await launch(options);
+    expect(
+      (await stat(join(main(), "gare", "gara-1", "gara.yaml"))).isFile(),
+    ).toBe(true);
+  });
+});
+
+describe("the archive shipped to the main Sprite", () => {
+  test("holds the config, and the Collaudo commit it was judged by", async () => {
+    await launch(options);
+    const archive = join(main(), "gare", "gara-1");
+    expect(await readFile(join(archive, "gara.yaml"), "utf8")).toBe(CONFIG);
+    const meta: unknown = JSON.parse(
+      await readFile(join(archive, "gara.json"), "utf8"),
+    );
+    expect(meta).toEqual({
+      collaudo: {
+        commit: await git(repo, "rev-parse", "HEAD"),
+        repo: "https://github.com/someone/collaudo",
+      },
+      started_at: "2026-11-27T21:00:00.000Z",
+      ended_at: null,
+      weekly_usage: null,
+      torn_down: false,
+      work_orders: [
+        "blueprint/work-orders/01-first.md",
+        "blueprint/work-orders/02-second.md",
+      ],
+    });
+  });
+
+  test("holds each workflow's bundle, with its hash and the base hash beside it", async () => {
+    await launch(options);
+    const archive = join(main(), "gare", "gara-1");
+    const recorded: unknown = JSON.parse(
+      await readFile(join(archive, "bundles.json"), "utf8"),
+    );
+    expect(recorded).toEqual({
+      b: {
+        hash: await hashDir(join(archive, "bundles", "b")),
+        base_hash: await hashDir(join(REPO_ROOT, "base")),
+      },
+    });
+    expect(
+      (await stat(join(archive, "bundles", "b", "manifest.json"))).isFile(),
+    ).toBe(true);
+  });
+
+  test("holds the blueprint as it was at its tag", async () => {
+    await write(repo, "blueprints/kanban/spec.md", "changed after the tag\n");
+    await git(repo, "commit", "-qam", "later");
+    await launch(options);
+    const blueprint = join(main(), "gare", "gara-1", "blueprint");
+    expect(await readFile(join(blueprint, "spec.md"), "utf8")).toBe(
+      "the spec\n",
+    );
+    expect(
+      await readFile(join(blueprint, "work-orders", "03-third.md"), "utf8"),
+    ).toBe("wo three\n");
+  });
+});
+
+describe("the snapshot and the secrets", () => {
+  test("ships the committed code, the base layer and the runner, but no tests", async () => {
+    await launch(options);
+    const commit = await git(repo, "rev-parse", "HEAD");
+    const snapshot = join(main(), "snapshots", commit);
+    expect(await readFile(join(snapshot, "src", "index.ts"), "utf8")).toContain(
+      "collaudo",
+    );
+    expect((await stat(join(snapshot, "base", "steering.md"))).isFile()).toBe(
+      true,
+    );
+    expect((await stat(join(snapshot, "runner.js"))).isFile()).toBe(true);
+    expect(await stat(join(snapshot, "test")).catch(() => null)).toBeNull();
+    const bin = join(main(), "bin", "collaudo");
+    expect((await stat(bin)).mode & 0o111).not.toBe(0);
+    expect(await readFile(bin, "utf8")).toContain(
+      `snapshots/${commit}/src/index.ts`,
+    );
+  });
+
+  test("pushes the three secrets as mode-600 files and never into a Service", async () => {
+    await launch(options);
+    for (const [file, text] of [
+      ["claude-token", "claude-secret\n"],
+      ["sprites-token", "sprites-secret\n"],
+      ["recipient", "author@example.test\n"],
+    ] as const) {
+      const path = join(main(), "secrets", file);
+      expect(await readFile(path, "utf8")).toBe(text);
+      expect(((await stat(path)).mode & 0o777).toString(8)).toBe("600");
+    }
+    const seen = JSON.stringify(fleet.services);
+    for (const secret of [
+      "claude-secret",
+      "sprites-secret",
+      "author@example.test",
+    ]) {
+      expect(seen).not.toContain(secret);
+    }
+  });
+
+  test("creates the main Sprite with its label, and no worker", async () => {
+    await launch(options);
+    expect(fleet.created).toEqual([
+      { name: MAIN_SPRITE, labels: [MAIN_SPRITE] },
+    ]);
+  });
+
+  test("starts the routine as a Service on this gara's archive, and serves the pages", async () => {
+    await launch(options);
+    const commit = await git(repo, "rev-parse", "HEAD");
+    const routine = fleet.services.find((s) => s.service.name === "routine");
+    expect(routine?.sprite).toBe(MAIN_SPRITE);
+    expect(routine?.service.args.join(" ")).toContain(
+      `snapshots/${commit}/src/index.ts routine gara-1`,
+    );
+    const pages = fleet.services.find((s) => s.service.name === "pages");
+    expect(pages?.service.port).toBe(8080);
+    expect(pages?.service.args.join(" ")).toContain(`serve gare ${commit}`);
+  });
+
+  test("reuses a main Sprite that already exists", async () => {
+    await fleet.create(MAIN_SPRITE, [MAIN_SPRITE]);
+    await launch(options);
+    expect(fleet.created).toHaveLength(1);
+  });
+});

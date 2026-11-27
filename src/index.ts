@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { buildBundle } from "./build.ts";
+import { GARA_USAGE, garaCommand } from "./gara-cli.ts";
 import { renderWorkflow } from "./render.ts";
 import { buildRunner } from "./runner-build.ts";
 import { servePages } from "./serve.ts";
@@ -13,7 +14,8 @@ const USAGE = `Usage:
   collaudo build <workflow.yaml> <out-dir>
   collaudo build-runner <out-file>
   collaudo serve <gare-dir> <commit> [port]
-  ${SUITE_USAGE}`;
+  ${SUITE_USAGE}
+  ${GARA_USAGE}`;
 
 async function main(args: string[]): Promise<void> {
   const [command, file, out] = args;
@@ -21,6 +23,7 @@ async function main(args: string[]): Promise<void> {
     await suiteCommand(args.slice(1));
     return;
   }
+  if (await garaCommand(args)) return;
   if (command === undefined || file === undefined) throw new Error(USAGE);
   switch (command) {
     case "validate": {
