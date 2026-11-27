@@ -13,6 +13,12 @@ beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "collaudo-verdict-"));
   await writeGara(root, "fixture", "2026-11-27T21:00:00Z", false);
   await writeGara(root, "old", "2026-11-20T21:00:00Z", true);
+  await writeFile(
+    join(root, "old", "run-order.json"),
+    JSON.stringify({
+      base: ["silent", "cherr", "dns", "finished"].map((id) => `old-${id}-a-1`),
+    }),
+  );
 });
 afterAll(async () => {
   await rm(root, { recursive: true, force: true });
@@ -23,6 +29,9 @@ const get = async (path: string) => {
   const response = await handler()(new Request(`http://x${path}`));
   return { status: response.status, text: await response.text() };
 };
+
+const ids = async (gara: string) =>
+  (await verdict(join(root, gara))).certificates.map((c) => c.id);
 
 describe("verdict", () => {
   test("verdict words and stories passed per state", async () => {
@@ -53,6 +62,22 @@ describe("verdict", () => {
     expect(passed("usage")).toBeGreaterThan(passed("infra"));
     expect(passed("infra")).toBeGreaterThan(0);
     expect(passed("usage")).toBeLessThan(all);
+  });
+
+  test("lists the certificates in the order the gara ran them, else in grid order", async () => {
+    expect(await ids("old")).toEqual([
+      "old-silent-a-1",
+      "old-cherr-a-1",
+      "old-dns-a-1",
+      "old-finished-a-1",
+      "old-usage-a-1",
+      "old-infra-a-1",
+      "old-stopdns-a-1",
+    ]);
+    expect((await ids("fixture")).slice(0, 2)).toEqual([
+      "fixture-finished-a-1",
+      "fixture-dns-a-1",
+    ]);
   });
 
   test("a stopped cantiere that did not start keeps its failed start", async () => {

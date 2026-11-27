@@ -12,7 +12,7 @@ import {
 import type { PhaseRecord } from "./runner.ts";
 import type { StoryVerdict } from "./suite/fold.ts";
 import { TESTS } from "./suite/tests.ts";
-import { isObj } from "./workflow.ts";
+import { isObj, isStrList } from "./workflow.ts";
 
 const storyNames = new Map<number, string>();
 for (const t of TESTS)
@@ -423,6 +423,15 @@ function scopeOf(gara: Gara, workOrders: number): string {
   return gara.workOrders === 1 ? "WO1 only" : `WO1–${gara.workOrders}`;
 }
 
+/** The cantieri in the order the gara started them; empty for an archive that doesn't say. */
+async function runOrder(dir: string): Promise<string[]> {
+  const file = Bun.file(join(dir, "run-order.json"));
+  if (!(await file.exists())) return [];
+  const recorded: unknown = await file.json();
+  const base = isObj(recorded) ? recorded["base"] : undefined;
+  return isStrList(base) ? base : [];
+}
+
 /** Everything a visitor sees about one gara, as a pure function of its archive directory. */
 export async function verdict(dir: string): Promise<GaraVerdict> {
   const [yaml, json] = await Promise.all([
@@ -431,8 +440,15 @@ export async function verdict(dir: string): Promise<GaraVerdict> {
   ]);
   const gara = parseGara(yaml);
   const meta = parseMeta(json);
+  const order = await runOrder(dir);
+  const position = (id: string) => {
+    const at = order.indexOf(id);
+    return at === -1 ? order.length : at;
+  };
   const certificates = await Promise.all(
-    cantieri(gara).map((c) => certificate(dir, gara, c, meta)),
+    cantieri(gara)
+      .toSorted((a, b) => position(a.id) - position(b.id))
+      .map((c) => certificate(dir, gara, c, meta)),
   );
   return {
     name: gara.name,
