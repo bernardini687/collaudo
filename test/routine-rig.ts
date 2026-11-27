@@ -102,7 +102,8 @@ export const readJson = async (path: string): Promise<unknown> =>
 
 const REPO = join(import.meta.dir, "..");
 const REFERENCE = join(REPO, "reference");
-const BROKEN_SERVE = "#!/bin/sh\necho 'serve: cannot start' >&2\nexit 1\n";
+const BROKEN_SERVE =
+  '#!/bin/sh\necho "serve: cannot start (NODE_ENV=$NODE_ENV)" >&2\nexit 1\n';
 
 const BROWSERS =
   process.env["PLAYWRIGHT_BROWSERS_PATH"] ??

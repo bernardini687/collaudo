@@ -41,7 +41,10 @@ async function answers(fleet: Fleet, sprite: string): Promise<boolean> {
   }
 }
 
-/** Starts `./serve` of a fresh clone and polls `/`; returns the time to answer, or null. */
+/**
+ * Starts `./serve` of a fresh clone and polls `/`; returns the time to answer, or null. It runs in
+ * production mode, since Bun's dev server refuses the Sprite's hostname and that is no mark of quality.
+ */
 async function startApp(options: CollaudoOptions): Promise<number | null> {
   const { fleet, sprite, clock } = options;
   await call(
@@ -54,7 +57,7 @@ async function startApp(options: CollaudoOptions): Promise<number | null> {
     cmd: "bash",
     args: [
       "-c",
-      "cd collaudo-app && exec ./serve > ../out/serve.log 2>&1 < /dev/null",
+      "cd collaudo-app && NODE_ENV=production exec ./serve > ../out/serve.log 2>&1 < /dev/null",
     ],
     port: options.port,
   });

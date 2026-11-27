@@ -141,14 +141,14 @@ describe("a local gara of one cantiere and one work order", () => {
 });
 
 describe("the collaudo of a finished cantiere", () => {
-  test("records a cantiere whose ./serve never answers as did not start, at 60 s", async () => {
+  test("records a cantiere whose ./serve never answers as did not start, at 60 s, with the app run in production mode, whose Bun server accepts the Sprite's hostname", async () => {
     const { run, archiveDir, fleet } = await rig.setup(SCAFFOLD);
     await run();
     const collaudo = await record(archiveDir);
     expect(collaudo).toMatchObject({
       started: false,
       start_ms: null,
-      last_line: "serve: cannot start",
+      last_line: "serve: cannot start (NODE_ENV=production)",
       results: [],
     });
     expect(collaudo.stories).toHaveLength(40);
