@@ -227,18 +227,20 @@ export interface RoutineState {
   } | null;
   completed: { cantiere: string; work_order: string }[];
   /** What the routine is waiting for, and until when. */
-  wait: { reason: string; until: string | null } | null;
+  wait: { reason: string; until: string } | null;
   /** Why the routine stopped, when it did. */
   error: string | null;
 }
 
+const emptyState = (): RoutineState => ({
+  dispatched: null,
+  completed: [],
+  wait: null,
+  error: null,
+});
+
 export function parseState(text: string): RoutineState {
-  const state: RoutineState = {
-    dispatched: null,
-    completed: [],
-    wait: null,
-    error: null,
-  };
+  const state = emptyState();
   const v: unknown = JSON.parse(text);
   if (!isObj(v)) return state;
   const d = v["dispatched"];
@@ -271,11 +273,12 @@ export function parseState(text: string): RoutineState {
     }
   }
   const w = v["wait"];
-  if (isObj(w) && typeof w["reason"] === "string") {
-    state.wait = {
-      reason: w["reason"],
-      until: typeof w["until"] === "string" ? w["until"] : null,
-    };
+  if (
+    isObj(w) &&
+    typeof w["reason"] === "string" &&
+    typeof w["until"] === "string"
+  ) {
+    state.wait = { reason: w["reason"], until: w["until"] };
   }
   if (typeof v["error"] === "string") state.error = v["error"];
   return state;
@@ -298,9 +301,32 @@ async function markEnded(archiveDir: string, at: Date): Promise<void> {
 
 /**
  * Carries a gara through provisioning, then each work order on each cantiere in turn: dispatch,
- * wait for the done-marker, collect into the archive.
+ * wait for the done-marker, collect into the archive. Why it stopped, if it did, goes into the
+ * state file.
  */
 export async function runGara(options: RoutineOptions): Promise<void> {
+  const state = emptyState();
+  const save = () =>
+    Bun.write(
+      join(options.archiveDir, "state.json"),
+      `${JSON.stringify(state, null, 2)}\n`,
+    );
+  await mkdir(options.archiveDir, { recursive: true });
+  await save();
+  try {
+    await drive(options, state, save);
+  } catch (error) {
+    state.error = error instanceof Error ? error.message : String(error);
+    await save();
+    throw error;
+  }
+}
+
+async function drive(
+  options: RoutineOptions,
+  state: RoutineState,
+  save: () => Promise<unknown>,
+): Promise<void> {
   const { fleet, gara } = options;
   const clock = options.clock ?? realClock;
   const pollMs = options.pollMs ?? 5000;
@@ -329,15 +355,6 @@ export async function runGara(options: RoutineOptions): Promise<void> {
     options.blueprintDir,
     gara.workOrders,
   );
-  const state = parseState("{}");
-  const save = () =>
-    Bun.write(
-      join(options.archiveDir, "state.json"),
-      `${JSON.stringify(state, null, 2)}\n`,
-    );
-  await mkdir(options.archiveDir, { recursive: true });
-  await save();
-
   const heads = new Map<Template, string | undefined>();
   for (const template of gara.templates) {
     heads.set(

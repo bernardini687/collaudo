@@ -1,13 +1,16 @@
 import { mkdir } from "node:fs/promises";
 
-async function run(
-  cwd: string,
+/** Runs a local command and returns its stdout; a non-zero exit throws with its stderr. */
+export async function run(
   cmd: string[],
-  stdin?: Buffer,
+  options: { cwd?: string; stdin?: Buffer; env?: Record<string, string> } = {},
 ): Promise<Buffer> {
   const proc = Bun.spawn(cmd, {
-    cwd,
-    stdin: stdin ?? "ignore",
+    ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+    ...(options.env === undefined
+      ? {}
+      : { env: { ...process.env, ...options.env } }),
+    stdin: options.stdin ?? "ignore",
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -24,7 +27,7 @@ export const git = async (
   repoDir: string,
   ...args: string[]
 ): Promise<string> =>
-  (await run(repoDir, ["git", ...args])).toString("utf8").trim();
+  (await run(["git", ...args], { cwd: repoDir })).toString("utf8").trim();
 
 /** Extracts the tree `git archive` makes of `paths` at `ref` into `dest`. */
 export async function checkout(
@@ -34,24 +37,19 @@ export async function checkout(
   dest: string,
   strip = 0,
 ): Promise<void> {
-  const tar = await run(repoDir, [
-    "git",
-    "archive",
-    "--format=tar",
-    ref,
-    "--",
-    ...paths,
-  ]);
+  const tar = await run(
+    ["git", "archive", "--format=tar", ref, "--", ...paths],
+    { cwd: repoDir },
+  );
   await mkdir(dest, { recursive: true });
   await run(
-    dest,
     [
       "tar",
       "-xf",
       "-",
       ...(strip === 0 ? [] : ["--strip-components", String(strip)]),
     ],
-    tar,
+    { cwd: dest, stdin: tar },
   );
 }
 

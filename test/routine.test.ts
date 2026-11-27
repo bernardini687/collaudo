@@ -115,10 +115,14 @@ describe("a local gara of one cantiere and one work order", () => {
     expect(await sh(repo, "git", "rev-list", "--count", "HEAD")).toBe("3");
   });
 
-  test("stops on a scaffold failure before any usage is spent", async () => {
-    const { run, scriptPath } = await rig.setup("exit 3");
-    expect(await rejection(run())).toBeInstanceOf(GaraError);
+  test("stops on a scaffold failure before any usage is spent, and records why", async () => {
+    const { run, scriptPath, archiveDir } = await rig.setup("exit 3");
+    const error = await rejection(run());
+    expect(error).toBeInstanceOf(GaraError);
     expect(await Bun.file(`${scriptPath}.count`).exists()).toBe(false);
+    expect(await readJson(join(archiveDir, "state.json"))).toMatchObject({
+      error: error instanceof Error ? error.message : "",
+    });
   });
 });
 

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { MAIN_SPRITE } from "../src/gara.ts";
 import { teardown } from "../src/teardown.ts";
 import { FakeFleet } from "./fake-fleet.ts";
-import { rejection } from "./harness.ts";
+import { failure, rejection } from "./harness.ts";
 
 const CONFIG = `
 name: gara-1
@@ -95,11 +95,7 @@ describe("collaudo teardown", () => {
   });
 
   test("refuses a gara the main Sprite doesn't know, destroying nothing", async () => {
-    const error = await teardown(fleet, "gara-9").then(
-      () => "",
-      (e: unknown) => (e instanceof Error ? e.message : String(e)),
-    );
-    expect(error).toMatch(/gara-9/u);
+    expect(await failure(teardown(fleet, "gara-9"))).toMatch(/gara-9/u);
     expect(fleet.names()).toHaveLength(4);
   });
 });

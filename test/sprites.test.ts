@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ExecError } from "@fly/sprites";
-import { rejection } from "./harness.ts";
+import { failure } from "./harness.ts";
 import { spritesFleet, type SpritesApi } from "../src/sprites.ts";
 
 /** The slice of the SDK the adapter uses, with a local directory standing in for a Sprite's home. */
@@ -106,11 +106,6 @@ function fakeSdk(home: string) {
   };
   return { api, calls, services, urlSettings, warm };
 }
-
-const failure = async (attempt: Promise<unknown>): Promise<string> => {
-  const error = await rejection(attempt);
-  return error instanceof Error ? error.message : "";
-};
 
 let dir = "";
 let home = "";

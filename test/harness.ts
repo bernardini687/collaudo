@@ -121,6 +121,12 @@ export const rejection = (promise: Promise<unknown>): Promise<unknown> =>
     (error: unknown) => error,
   );
 
+/** The message a promise rejected with, or "" when it resolved. */
+export const failure = async (attempt: Promise<unknown>): Promise<string> => {
+  const error = await rejection(attempt);
+  return error instanceof Error ? error.message : "";
+};
+
 /** Records what it is given to send. */
 export class FakeMailer implements Mailer {
   readonly sent: Mail[] = [];

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { MAIN_SPRITE } from "../src/gara.ts";
 import { status } from "../src/status.ts";
 import { FakeFleet } from "./fake-fleet.ts";
+import { failure } from "./harness.ts";
 
 const CONFIG = `
 name: gara-1
@@ -137,11 +138,7 @@ describe("collaudo status", () => {
   });
 
   test("a gara the main Sprite doesn't know is an error", async () => {
-    const error = await status(fleet, "gara-9").then(
-      () => "",
-      (e: unknown) => (e instanceof Error ? e.message : String(e)),
-    );
-    expect(error).toMatch(/gara-9/u);
+    expect(await failure(status(fleet, "gara-9"))).toMatch(/gara-9/u);
   });
 
   test("does not touch any worker", async () => {

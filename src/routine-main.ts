@@ -2,23 +2,11 @@ import { join } from "node:path";
 import { archiveDirOf, parseGara } from "./gara.ts";
 import { gatewayMailer } from "./gateway-mailer.ts";
 import { startHeartbeat } from "./heartbeat.ts";
-import { parseState, runGara } from "./routine.ts";
+import { runGara } from "./routine.ts";
 import { spritesFleet } from "./sprites.ts";
 
 const INBOX = "mr.collaudo@agentmail.to";
 const SNAPSHOT_ROOT = join(import.meta.dir, "..");
-
-/** Records why the routine stopped, where `collaudo status` reads it. */
-async function recordError(archiveDir: string, error: unknown): Promise<void> {
-  const file = join(archiveDir, "state.json");
-  const state = parseState(
-    (await Bun.file(file)
-      .text()
-      .catch(() => "")) || "{}",
-  );
-  state.error = error instanceof Error ? error.message : String(error);
-  await Bun.write(file, `${JSON.stringify(state, null, 2)}\n`);
-}
 
 /**
  * Mr. Collaudo's routine, run as a Service on the main Sprite from the snapshot launch shipped:
@@ -62,9 +50,6 @@ export async function routineCommand(name: string): Promise<void> {
         recipientFile: join(secrets, "recipient"),
       },
     });
-  } catch (error) {
-    await recordError(archiveDir, error);
-    throw error;
   } finally {
     await release();
     await Bun.spawn([spriteEnv, "services", "stop", "routine"], {

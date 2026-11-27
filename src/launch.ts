@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildBundles } from "./bundles.ts";
-import { call, type Fleet } from "./fleet.ts";
+import { CALL_MS, call, type Fleet } from "./fleet.ts";
 import {
   archiveDirOf,
   cantieri,
@@ -36,7 +36,16 @@ const SNAPSHOT_PATHS = ["src", "base", "assets", "package.json", "bun.lock"];
 const PAGES_PORT = 8080;
 const INSTALL_MS = 300_000;
 
-const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
+const writeJson = (path: string, value: unknown) =>
+  Bun.write(path, `${JSON.stringify(value, null, 2)}\n`);
+
+/** Like `Promise.all`, but waits for every operation, so a rollback never races one still running. */
+async function settled(operations: Promise<unknown>[]): Promise<void> {
+  const failed = (await Promise.allSettled(operations)).find(
+    (r) => r.status === "rejected",
+  );
+  if (failed !== undefined) throw failed.reason;
+}
 
 /**
  * Hands a gara to Mr. Collaudo: builds everything on the laptop, ships one snapshot to the main
@@ -49,16 +58,18 @@ export async function launch(options: LaunchOptions): Promise<{
   cantieri: number;
 }> {
   const { fleet, repoDir, secrets } = options;
-  for (const file of [
-    secrets.claudeTokenFile,
-    secrets.spritesTokenFile,
-    secrets.recipientFile,
-  ]) {
+  const secretFiles = [
+    [secrets.claudeTokenFile, "claude-token"],
+    [secrets.spritesTokenFile, "sprites-token"],
+    [secrets.recipientFile, "recipient"],
+  ] as const;
+  for (const [file] of secretFiles) {
     if (!(await Bun.file(file).exists())) {
       throw new Error(`secret file ${file} is missing`);
     }
   }
-  const gara = parseGara(await Bun.file(options.garaFile).text());
+  const config = await Bun.file(options.garaFile).text();
+  const gara = parseGara(config);
   const archive = archiveDirOf(gara.name);
   const grid = cantieri(gara);
   const { commit, repo } = await inspectRepo(repoDir);
@@ -67,10 +78,7 @@ export async function launch(options: LaunchOptions): Promise<{
   try {
     const staged = join(stage, "archive");
     await mkdir(staged);
-    await Bun.write(
-      join(staged, "gara.yaml"),
-      await Bun.file(options.garaFile).text(),
-    );
+    await Bun.write(join(staged, "gara.yaml"), config);
 
     const blueprint = join(staged, "blueprint");
     const { name, tag } = gara.blueprint;
@@ -88,18 +96,15 @@ export async function launch(options: LaunchOptions): Promise<{
       outDir: join(staged, "bundles"),
       source: options.source,
     });
-    await Bun.write(join(staged, "bundles.json"), json(bundles));
-    await Bun.write(
-      join(staged, "gara.json"),
-      json({
-        collaudo: { commit, repo },
-        started_at: (options.now?.() ?? new Date()).toISOString(),
-        ended_at: null,
-        weekly_usage: null,
-        torn_down: false,
-        work_orders: await listWorkOrders(blueprint, gara.workOrders),
-      }),
-    );
+    await writeJson(join(staged, "bundles.json"), bundles);
+    await writeJson(join(staged, "gara.json"), {
+      collaudo: { commit, repo },
+      started_at: (options.now?.() ?? new Date()).toISOString(),
+      ended_at: null,
+      weekly_usage: null,
+      torn_down: false,
+      work_orders: await listWorkOrders(blueprint, gara.workOrders),
+    });
 
     const code = join(stage, "code");
     const tracked = new Set(
@@ -126,47 +131,48 @@ export async function launch(options: LaunchOptions): Promise<{
     const taken = await fleet.exec(
       MAIN_SPRITE,
       ["bash", "-c", `test -e ${archive}`],
-      { timeoutMs: 60_000 },
+      { timeoutMs: CALL_MS },
     );
     if (taken.code === 0) {
       throw new GaraError([`${gara.name} is already on ${MAIN_SPRITE}`]);
     }
 
     const ship = async (): Promise<void> => {
-      await fleet.push(MAIN_SPRITE, staged, archive);
-      await fleet.push(MAIN_SPRITE, code, snapshot);
-      await fleet.push(MAIN_SPRITE, bin, "bin/collaudo", { mode: 0o755 });
-      await call(
-        fleet,
-        MAIN_SPRITE,
-        `cd ${snapshot} && bun install --frozen-lockfile --production`,
-        INSTALL_MS,
-      );
+      await settled([
+        fleet.push(MAIN_SPRITE, staged, archive),
+        fleet.push(MAIN_SPRITE, code, snapshot),
+        fleet.push(MAIN_SPRITE, bin, "bin/collaudo", { mode: 0o755 }),
+      ]);
+      await settled([
+        call(
+          fleet,
+          MAIN_SPRITE,
+          `cd ${snapshot} && bun install --frozen-lockfile --production`,
+          INSTALL_MS,
+        ),
+        call(fleet, MAIN_SPRITE, "mkdir -p secrets && chmod 700 secrets").then(
+          () =>
+            settled(
+              secretFiles.map(([local, remote]) =>
+                fleet.push(MAIN_SPRITE, local, `secrets/${remote}`, {
+                  mode: 0o600,
+                }),
+              ),
+            ),
+        ),
+      ]);
 
-      await call(fleet, MAIN_SPRITE, "mkdir -p secrets && chmod 700 secrets");
-      for (const [local, remote] of [
-        [secrets.claudeTokenFile, "claude-token"],
-        [secrets.spritesTokenFile, "sprites-token"],
-        [secrets.recipientFile, "recipient"],
-      ] as const) {
-        await fleet.push(MAIN_SPRITE, local, `secrets/${remote}`, {
-          mode: 0o600,
-        });
-      }
-
+      const index = `${snapshot}/src/index.ts`;
       await fleet.registerService(MAIN_SPRITE, {
         name: "pages",
-        cmd: "bash",
-        args: [
-          "-c",
-          `exec bun ${snapshot}/src/index.ts serve gare ${commit} ${PAGES_PORT}`,
-        ],
+        cmd: "bun",
+        args: [index, "serve", "gare", commit, String(PAGES_PORT)],
         port: PAGES_PORT,
       });
       await fleet.registerService(MAIN_SPRITE, {
         name: "routine",
-        cmd: "bash",
-        args: ["-c", `exec bun ${snapshot}/src/index.ts routine ${gara.name}`],
+        cmd: "bun",
+        args: [index, "routine", gara.name],
       });
     };
     try {

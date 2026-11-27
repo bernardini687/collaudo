@@ -3,12 +3,14 @@ import { dirname, join } from "node:path";
 import { ExecError, SpritesClient } from "@fly/sprites";
 import {
   CALL_MS,
+  call,
   type ExecOptions,
   type ExecResult,
   type FetchResult,
   type Fleet,
 } from "./fleet.ts";
 import { MAIN_SPRITE, SPRITE_PREFIX } from "./gara.ts";
+import { run as runLocal } from "./repo.ts";
 
 /**
  * The slice of `@fly/sprites` the adapter uses. It is declared here so a test can stand in for
@@ -75,25 +77,16 @@ const TRANSFER_MS = 300_000;
 const SERVICE_START = "2s";
 
 /** Keeps `~/bin` first, where launch ships the `collaudo` command. */
-const WRAPPER = 'export PATH="$HOME/bin:$PATH"; exec "$@"';
+const BIN_FIRST = 'export PATH="$HOME/bin:$PATH"';
+const WRAPPER = `${BIN_FIRST}; exec "$@"`;
 
 const quote = (word: string): string => `'${word.replaceAll("'", `'\\''`)}'`;
 
-async function localTar(args: string[], stdin?: Buffer): Promise<Buffer> {
-  const proc = Bun.spawn(["tar", ...args], {
-    env: { ...process.env, COPYFILE_DISABLE: "1" },
-    stdin: stdin ?? "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
+const localTar = (args: string[], stdin?: Buffer): Promise<Buffer> =>
+  runLocal(["tar", ...args], {
+    env: { COPYFILE_DISABLE: "1" },
+    ...(stdin === undefined ? {} : { stdin }),
   });
-  const [out, err, code] = await Promise.all([
-    new Response(proc.stdout).bytes(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (code !== 0) throw new Error(`tar ${args[0] ?? ""} failed: ${err.trim()}`);
-  return Buffer.from(out);
-}
 
 const named = (name: string): string => {
   if (!name.startsWith(SPRITE_PREFIX)) {
@@ -200,15 +193,8 @@ export function spritesFleet(options: SpritesFleetOptions): Fleet {
   const sh = (name: string, script: string): Promise<ExecResult> =>
     exec(name, ["bash", "-c", script], { timeoutMs: callMs });
 
-  async function shOrThrow(name: string, script: string): Promise<string> {
-    const run = await sh(name, script);
-    if (run.timedOut || run.code !== 0) {
-      throw new Error(
-        `${name}: ${run.timedOut ? "timed out" : `exit ${run.code}`}: ${script}\n${run.stderr}`,
-      );
-    }
-    return run.stdout;
-  }
+  const shOrThrow = (name: string, script: string): Promise<string> =>
+    call(fleet, name, script, callMs);
 
   async function write(
     name: string,
@@ -229,15 +215,19 @@ export function spritesFleet(options: SpritesFleetOptions): Fleet {
       client.sprite(named(name)).filesystem(home).readFile(remote(path), null),
     );
 
+  const info = (name: string) =>
+    limited(`reading ${name}`, callMs, () => client.getSprite(named(name)));
+
   async function access(name: string): Promise<{ url: string; token: string }> {
-    const info = await limited(`reading ${name}`, callMs, () =>
-      client.getSprite(named(name)),
-    );
-    if (info.url === undefined) throw new Error(`${name} has no URL`);
-    return { url: info.url, token };
+    const { url } = await info(name);
+    if (url === undefined) throw new Error(`${name} has no URL`);
+    return { url, token };
   }
 
-  return {
+  /** A Sprite keeps its URL, so polling an app asks the API for it once. */
+  const urls = new Map<string, string>();
+
+  const fleet: Fleet = {
     async create(name, labels) {
       named(name);
       if (labels.includes(MAIN_SPRITE) && name !== MAIN_SPRITE) {
@@ -305,8 +295,7 @@ export function spritesFleet(options: SpritesFleetOptions): Fleet {
       const script = `${SERVICE_DIR}/${service.name}.sh`;
       const body = [
         "#!/bin/bash",
-        `cd ${quote(home)}`,
-        'export PATH="$HOME/bin:$PATH"',
+        BIN_FIRST,
         `exec ${[service.cmd, ...service.args].map((w) => quote(w)).join(" ")}`,
         "",
       ].join("\n");
@@ -339,7 +328,11 @@ export function spritesFleet(options: SpritesFleetOptions): Fleet {
     },
 
     async fetchUrl(name, path, { timeoutMs }): Promise<FetchResult> {
-      const { url } = await access(name);
+      let url = urls.get(name);
+      if (url === undefined) {
+        url = (await access(name)).url;
+        urls.set(name, url);
+      }
       try {
         const response = await fetch(`${url.replace(/\/$/u, "")}${path}`, {
           headers: { authorization: `Bearer ${token}` },
@@ -354,16 +347,15 @@ export function spritesFleet(options: SpritesFleetOptions): Fleet {
     access,
 
     async liveness(name) {
-      const info = await limited(`reading ${name}`, callMs, () =>
-        client.getSprite(named(name)),
-      );
-      return { lastWarmingAt: info.lastWarmingAt };
+      return { lastWarmingAt: (await info(name)).lastWarmingAt };
     },
 
     async destroy(name) {
+      urls.delete(name);
       await limited(`destroying ${name}`, callMs, () =>
         client.deleteSprite(named(name)),
       );
     },
   };
+  return fleet;
 }

@@ -1,10 +1,9 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readText, type Fleet } from "./fleet.ts";
-import { archiveDirOf, cantieri, MAIN_SPRITE, parseGara } from "./gara.ts";
-import { parseState } from "./routine.ts";
-import { isObj } from "./workflow.ts";
+import { readArchive } from "./archive.ts";
+import type { Fleet } from "./fleet.ts";
+import { cantieri, MAIN_SPRITE } from "./gara.ts";
 
 /**
  * Destroys a gara's workers once hand QA is over, and marks the gara "apps torn down" in its
@@ -16,25 +15,14 @@ export async function teardown(
   name: string,
   options: { force?: boolean } = {},
 ): Promise<string[]> {
-  const archive = archiveDirOf(name);
-  const config = await readText(fleet, MAIN_SPRITE, `${archive}/gara.yaml`);
-  if (config === null) throw new Error(`${MAIN_SPRITE} has no gara ${name}`);
-  const metaFile = `${archive}/gara.json`;
-  const meta: unknown = JSON.parse(
-    (await readText(fleet, MAIN_SPRITE, metaFile)) ?? "{}",
-  );
-  const running = isObj(meta) && (meta["ended_at"] ?? null) === null;
-  const state = parseState(
-    (await readText(fleet, MAIN_SPRITE, `${archive}/state.json`)) ?? "{}",
-  );
-  if (running && state.error === null && options.force !== true) {
+  const { dir, gara, meta, state, ended } = await readArchive(fleet, name);
+  if (!ended && state.error === null && options.force !== true) {
     throw new Error(
       `${name} is still running: its workers are being driven. Wait for it, or pass --force`,
     );
   }
-  const workers = cantieri(parseGara(config)).map((c) => c.sprite);
   const destroyed: string[] = [];
-  for (const worker of workers) {
+  for (const { sprite: worker } of cantieri(gara)) {
     if (worker === MAIN_SPRITE || !(await fleet.exists(worker))) continue;
     await fleet.destroy(worker);
     destroyed.push(worker);
@@ -45,9 +33,9 @@ export async function teardown(
     const file = join(local, "gara.json");
     await Bun.write(
       file,
-      `${JSON.stringify({ ...(isObj(meta) ? meta : {}), torn_down: true }, null, 2)}\n`,
+      `${JSON.stringify({ ...meta, torn_down: true }, null, 2)}\n`,
     );
-    await fleet.push(MAIN_SPRITE, file, metaFile);
+    await fleet.push(MAIN_SPRITE, file, `${dir}/gara.json`);
   } finally {
     await rm(local, { recursive: true, force: true });
   }

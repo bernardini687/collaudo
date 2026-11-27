@@ -14,7 +14,7 @@ import { hashDir } from "../src/hash.ts";
 import { launch, type LaunchOptions } from "../src/launch.ts";
 import { MAIN_SPRITE } from "../src/gara.ts";
 import { FakeFleet } from "./fake-fleet.ts";
-import { rejection } from "./harness.ts";
+import { failure } from "./harness.ts";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 
@@ -140,10 +140,6 @@ afterEach(async () => {
 });
 
 const main = () => fleet.home(MAIN_SPRITE);
-const failure = async (attempt: Promise<unknown>): Promise<string> => {
-  const error = await rejection(attempt);
-  return error instanceof Error ? error.message : "";
-};
 
 describe("refusals, before anything reaches a Sprite", () => {
   test("a dirty working tree", async () => {
