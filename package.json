@@ -14,6 +14,7 @@
     "@types/bun": "latest",
     "knip": "^6.48.0",
     "oxlint": "^1.95.0",
-    "oxlint-tsgolint": "^7.0.2009"
+    "oxlint-tsgolint": "^7.0.2009",
+    "playwright": "1.61.0"
   }
 }

@@ -3,16 +3,22 @@ import { buildBundle } from "./build.ts";
 import { renderWorkflow } from "./render.ts";
 import { buildRunner } from "./runner-build.ts";
 import { codeload } from "./source.ts";
+import { suiteCommand, SUITE_USAGE } from "./suite/cli.ts";
 import { parseWorkflow, WorkflowError } from "./workflow.ts";
 
 const USAGE = `Usage:
   collaudo validate <workflow.yaml>
   collaudo render <workflow.yaml>
   collaudo build <workflow.yaml> <out-dir>
-  collaudo build-runner <out-file>`;
+  collaudo build-runner <out-file>
+  ${SUITE_USAGE}`;
 
 async function main(args: string[]): Promise<void> {
   const [command, file, out] = args;
+  if (command === "suite") {
+    await suiteCommand(args.slice(1));
+    return;
+  }
   if (command === undefined || file === undefined) throw new Error(USAGE);
   switch (command) {
     case "validate": {
