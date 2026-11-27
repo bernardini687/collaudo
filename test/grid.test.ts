@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parseState } from "../src/routine.ts";
 import { parsePhaseRecords } from "../src/runner.ts";
 import { isObj, isStrList } from "../src/workflow.ts";
 import { verdict } from "../src/verdict.ts";
@@ -12,7 +11,7 @@ import {
   rejected,
   result,
 } from "./harness.ts";
-import { readJson, useRig } from "./routine-rig.ts";
+import { readJson, readState, useRig } from "./routine-rig.ts";
 
 const rig = useRig();
 
@@ -36,9 +35,6 @@ const phase = (
 
 const phases = (count: number): FakeSession[] =>
   Array.from({ length: count }, (_, n) => phase(n));
-
-const readState = async (archiveDir: string) =>
-  parseState(await readFile(join(archiveDir, "state.json"), "utf8"));
 
 /** Each finished work order as `cantiere:work-order-number`, in the order they finished. */
 const completed = async (archiveDir: string): Promise<string[]> =>

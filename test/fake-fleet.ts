@@ -5,6 +5,7 @@ import {
   type ExecResult,
   type Fleet,
   type FetchResult,
+  CALL_MS,
 } from "../src/fleet.ts";
 import { MAIN_SPRITE, SPRITE_PREFIX } from "../src/gara.ts";
 
@@ -15,6 +16,8 @@ interface FakeSprite {
   services: { proc: Bun.Subprocess; port: number | undefined }[];
   server: Bun.Server<undefined>;
   lastWarmingAt: Date | undefined;
+  /** A wedged Sprite answers nothing: its calls time out or fail. */
+  wedged: boolean;
 }
 
 /** Each "Sprite" is a home directory with processes and a localhost URL that checks a bearer token. */
@@ -22,6 +25,13 @@ export class FakeFleet implements Fleet {
   readonly #root: string;
   readonly #env: Record<string, string>;
   readonly #sprites = new Map<string, FakeSprite>();
+  readonly #wedges = new Map<
+    string,
+    { when: (cmd: string[]) => boolean; times: number }
+  >();
+
+  /** What a call to a wedged Sprite costs in time: its whole timeout. Tests point it at their clock. */
+  hang: (ms: number) => Promise<void> = () => Promise.resolve();
 
   constructor(root: string, env: Record<string, string> = {}) {
     this.#root = root;
@@ -42,6 +52,25 @@ export class FakeFleet implements Fleet {
       PATH: `${this.#env["PATH"] ?? ""}:${process.env["PATH"] ?? ""}`,
       ...extra,
     };
+  }
+
+  /**
+   * Fault injection: the Sprite wedges when it is asked to run a command that `when` accepts, and
+   * that command is not run. A Sprite made again under the same name wedges the same way, up to
+   * `times` wedges in all.
+   */
+  wedgeWhen(name: string, when: (cmd: string[]) => boolean, times = 1): void {
+    this.#wedges.set(name, { when, times });
+  }
+
+  /** A call to a wedged Sprite takes a minute, then fails. */
+  async #live(name: string): Promise<FakeSprite> {
+    const sprite = this.#sprite(name);
+    if (sprite.wedged) {
+      await this.hang(CALL_MS);
+      throw new Error(`${name} is wedged`);
+    }
+    return sprite;
   }
 
   home(name: string): string {
@@ -73,6 +102,7 @@ export class FakeFleet implements Fleet {
       isPublic: false,
       services: [],
       lastWarmingAt: undefined,
+      wedged: false,
       server: Bun.serve({
         port: 0,
         hostname: "127.0.0.1",
@@ -106,6 +136,15 @@ export class FakeFleet implements Fleet {
     options: ExecOptions,
   ): Promise<ExecResult> {
     const sprite = this.#sprite(name);
+    const wedge = this.#wedges.get(name);
+    if (wedge !== undefined && wedge.times > 0 && wedge.when(cmd)) {
+      wedge.times -= 1;
+      sprite.wedged = true;
+    }
+    if (sprite.wedged) {
+      await this.hang(options.timeoutMs);
+      return { code: -1, stdout: "", stderr: "wedged", timedOut: true };
+    }
     sprite.lastWarmingAt = new Date();
     const proc = Bun.spawn(cmd, {
       cwd: sprite.home,
@@ -139,7 +178,7 @@ export class FakeFleet implements Fleet {
     remote: string,
     options: { mode?: number } = {},
   ): Promise<void> {
-    const dest = join(this.#sprite(name).home, remote);
+    const dest = join((await this.#live(name)).home, remote);
     await mkdir(dirname(dest), { recursive: true });
     await cp(local, dest, { recursive: true });
     if (options.mode !== undefined) {
@@ -148,7 +187,7 @@ export class FakeFleet implements Fleet {
   }
 
   async pull(name: string, remote: string, local: string): Promise<void> {
-    const source = join(this.#sprite(name).home, remote);
+    const source = join((await this.#live(name)).home, remote);
     await stat(source);
     await mkdir(dirname(local), { recursive: true });
     await cp(source, local, { recursive: true });
@@ -216,4 +255,82 @@ export class FakeFleet implements Fleet {
   async destroyAll(): Promise<void> {
     for (const name of this.#sprites.keys()) await this.destroy(name);
   }
+}
+
+/** A call a routine makes on the fleet, as a test would want to recognise it. */
+export interface FleetCall {
+  op: keyof Fleet;
+  name: string;
+  cmd?: string[];
+  /** The remote path of a push or a pull. */
+  remote?: string;
+}
+
+/**
+ * The fleet as one run of the routine sees it, and a promise that settles when that run is killed.
+ * The run dies when it is about to make the first call `when` accepts: that call and every one
+ * after it never return, so nothing the run does is seen again.
+ */
+export function killable(
+  fleet: Fleet,
+  when: (call: FleetCall) => boolean,
+): { fleet: Fleet; killed: Promise<void> } {
+  const { promise: killed, resolve: kill } = Promise.withResolvers<void>();
+  let dead = false;
+  const gate = async (call: FleetCall): Promise<void> => {
+    if (!dead && when(call)) {
+      dead = true;
+      kill();
+    }
+    if (dead) await new Promise<never>(() => {});
+  };
+  return {
+    killed,
+    fleet: {
+      create: async (name, labels) => {
+        await gate({ op: "create", name });
+        await fleet.create(name, labels);
+      },
+      exists: async (name) => {
+        await gate({ op: "exists", name });
+        return await fleet.exists(name);
+      },
+      exec: async (name, cmd, options) => {
+        await gate({ op: "exec", name, cmd });
+        return await fleet.exec(name, cmd, options);
+      },
+      push: async (name, local, remote, options) => {
+        await gate({ op: "push", name, remote });
+        await fleet.push(name, local, remote, options);
+      },
+      pull: async (name, remote, local) => {
+        await gate({ op: "pull", name, remote });
+        await fleet.pull(name, remote, local);
+      },
+      registerService: async (name, service) => {
+        await gate({ op: "registerService", name });
+        await fleet.registerService(name, service);
+      },
+      setUrlAuth: async (name, auth) => {
+        await gate({ op: "setUrlAuth", name });
+        await fleet.setUrlAuth(name, auth);
+      },
+      fetchUrl: async (name, path, options) => {
+        await gate({ op: "fetchUrl", name });
+        return await fleet.fetchUrl(name, path, options);
+      },
+      access: async (name) => {
+        await gate({ op: "access", name });
+        return await fleet.access(name);
+      },
+      liveness: async (name) => {
+        await gate({ op: "liveness", name });
+        return await fleet.liveness(name);
+      },
+      destroy: async (name) => {
+        await gate({ op: "destroy", name });
+        await fleet.destroy(name);
+      },
+    },
+  };
 }

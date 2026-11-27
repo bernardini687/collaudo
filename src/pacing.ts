@@ -90,20 +90,26 @@ export class Pacer implements Gate {
       : Date.parse(resetAt) - this.#clock.now();
   }
 
-  /** Sleeps past the reset and forgets the five-hour reading, which the reset made stale. */
-  async waitForReset(
-    resetAt: string | undefined,
-    reason: string,
-  ): Promise<{ from: string; until: string }> {
+  /** When a wait for the reset would end: past it, with a margin, and not before now. */
+  plan(resetAt: string | undefined, reason: string): Wait & { from: string } {
     const from = this.#clock.now();
     const until =
       from + Math.max(0, this.untilReset(resetAt)) + RESET_MARGIN_MS;
-    const wait = { reason, until: new Date(until).toISOString() };
-    await this.#onWait(wait);
-    await this.#clock.sleep(until - from);
+    return {
+      reason,
+      from: new Date(from).toISOString(),
+      until: new Date(until).toISOString(),
+    };
+  }
+
+  /** Sleeps until the wait is over and forgets the five-hour reading, which the reset made stale. */
+  async sit(wait: Wait): Promise<void> {
+    await this.#onWait({ reason: wait.reason, until: wait.until });
+    await this.#clock.sleep(
+      Math.max(0, Date.parse(wait.until) - this.#clock.now()),
+    );
     await this.#onWait(null);
     delete this.reading.five_hour;
-    return { from: new Date(from).toISOString(), until: wait.until };
   }
 
   async openFiveHour(): Promise<void> {
@@ -111,6 +117,6 @@ export class Pacer implements Gate {
     if (five === undefined || closedWindows({ five_hour: five }).length === 0) {
       return;
     }
-    await this.waitForReset(five.resets_at, "the five-hour gate is closed");
+    await this.sit(this.plan(five.resets_at, "the five-hour gate is closed"));
   }
 }

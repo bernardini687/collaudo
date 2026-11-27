@@ -63,6 +63,16 @@ describe("a local gara of one cantiere and one work order", () => {
       wait: null,
       waits: [],
       stopped: {},
+      recoveries: {},
+      provisioned: ["gara-1-tmpl-b-1"],
+      restoring: [],
+      next: { "gara-1-tmpl-b-1": { work_order: 1, phase: 0 } },
+      cursors: {},
+      reading: {
+        five_hour: { utilization: 0.1 },
+        seven_day: { utilization: 0.1 },
+      },
+      probed: true,
       error: null,
     });
   });
@@ -79,6 +89,7 @@ describe("a local gara of one cantiere and one work order", () => {
       torn_down: false,
       ended_at: expect.stringMatching(/^2\d{3}-/u) as unknown,
       stopped: {},
+      recoveries: {},
     });
   });
 

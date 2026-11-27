@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readdir, rm } from "node:fs/promises";
+import { appendFile, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   attemptedWorkOrders,
@@ -8,8 +8,16 @@ import {
   GaraError,
   scaffoldRepo,
   type Template,
+  workOrderNumber,
 } from "./gara.ts";
-import { CALL_MS, call, CLAUDE_TOKEN, type Fleet } from "./fleet.ts";
+import {
+  CALL_MS,
+  call,
+  CLAUDE_TOKEN,
+  type Fleet,
+  shellQuote,
+  Unanswered,
+} from "./fleet.ts";
 import {
   type Dispatch,
   type DoneMarker,
@@ -20,16 +28,20 @@ import {
   RUNNER_IDENTITY,
   timeoutMs,
 } from "./runner.ts";
-import { MAX_WAIT_MS, Pacer, probe, readingOf, type Wait } from "./pacing.ts";
+import { MAX_WAIT_MS, Pacer, probe, readingOf } from "./pacing.ts";
 import { BASELINE_MESSAGE } from "./checker/size.ts";
 import { type Clock, collaudo } from "./collaudo.ts";
 import { type Mailer, sendVerdictEmail } from "./email.ts";
 import { isObj } from "./workflow.ts";
-
-type HandBackReason = NonNullable<DoneMarker["reason"]>;
-
-const isHandBackReason = (v: unknown): v is HandBackReason =>
-  v === "paused_for_headroom" || v === "usage_limit";
+import { reach, until, WEDGE_GRACE_MS, Wedged } from "./wedge.ts";
+import {
+  type Cursor,
+  emptyState,
+  isHandBackReason,
+  parseState,
+  type RoutineState,
+  type StopCause,
+} from "./routine-state.ts";
 
 export interface RoutineOptions {
   gara: Gara;
@@ -59,7 +71,6 @@ export interface RoutineOptions {
 }
 
 const SCAFFOLD_MS = 600_000;
-const WEDGE_GRACE_MS = 15 * 60_000;
 
 const realClock: Clock = {
   now: () => Date.now(),
@@ -100,10 +111,6 @@ interface Site {
   /** What its phases may take at most, together. */
   timeoutMs: number;
   claudeVersion: string;
-  /** The first work order, and the first phase of it, not yet recorded. */
-  next: { workOrder: number; phase: number };
-  /** Whether its archive holds what the worker holds. */
-  collected: boolean;
 }
 
 async function provision(
@@ -153,12 +160,60 @@ async function provision(
     `${JSON.stringify({ template: template.name, template_commit: head ?? null, toolchain }, null, 2)}\n`,
   );
 
+  await bundleRepo(fleet, sprite, recordDir);
+  await installTools(options, site);
+}
+
+/** The workflow bundle, the runner and the Claude token: all a worker is given besides its repo. */
+async function installTools(
+  options: RoutineOptions,
+  site: Site,
+): Promise<void> {
+  const { fleet } = options;
+  const { sprite } = site.cantiere;
   await fleet.push(sprite, site.bundle, "bundle");
   await fleet.push(sprite, options.runnerFile, "collaudo/runner.js");
   await fleet.push(sprite, options.claudeTokenFile, CLAUDE_TOKEN, {
     mode: 0o600,
   });
 }
+
+/**
+ * Replaces a worker with a fresh Sprite of the same name, holding what the archive holds: the
+ * repo from the last bundle, with no remote, and the records so far. Dependencies are not
+ * reinstalled.
+ */
+async function restoreWorker(
+  options: RoutineOptions,
+  site: Site,
+): Promise<void> {
+  const { fleet } = options;
+  const { sprite } = site.cantiere;
+  const { recordDir } = site;
+  if (await fleet.exists(sprite)) await fleet.destroy(sprite);
+  await fleet.create(sprite, ["collaudo-worker"]);
+  await fleet.push(sprite, join(recordDir, "repo.bundle"), "restore.bundle");
+  await call(
+    fleet,
+    sprite,
+    "git clone -q restore.bundle cantiere && git -C cantiere remote remove origin",
+  );
+  for (const [local, remote] of [
+    ["phases.jsonl", "out/phases.jsonl"],
+    ["transcripts", "out/runs"],
+  ] as const) {
+    if (await present(join(recordDir, local))) {
+      await fleet.push(sprite, join(recordDir, local), remote);
+    }
+  }
+  await installTools(options, site);
+}
+
+const present = (path: string): Promise<boolean> =>
+  stat(path).then(
+    () => true,
+    () => false,
+  );
 
 /** The blueprint's work orders a gara attempts, as paths inside a cantiere. */
 export async function listWorkOrders(
@@ -195,30 +250,20 @@ function parseMarker(text: string): DoneMarker | undefined {
   }
 }
 
-async function awaitMarker(
+/** Runs a bash script on a worker; a call that gets no answer is `Unanswered`. */
+const ask = async (
   fleet: Fleet,
   sprite: string,
-  id: string,
-  deadline: number,
-  clock: Clock,
-  pollMs: number,
-): Promise<DoneMarker> {
-  for (;;) {
-    const read = await fleet.exec(
-      sprite,
-      ["bash", "-c", "cat out/done.json 2>/dev/null"],
-      { timeoutMs: CALL_MS },
-    );
-    const marker = read.code === 0 ? parseMarker(read.stdout) : undefined;
-    if (marker?.dispatch === id) return marker;
-    if (clock.now() > deadline) {
-      throw new Error(`${sprite}: no done-marker for ${id} by its deadline`);
-    }
-    await clock.sleep(pollMs);
-  }
-}
+  script: string,
+): Promise<{ code: number; stdout: string }> => {
+  const run = await reach(() =>
+    fleet.exec(sprite, ["bash", "-c", script], { timeoutMs: CALL_MS }),
+  );
+  if (run.timedOut) throw new Unanswered(`${sprite}: timed out: ${script}`);
+  return run;
+};
 
-async function collect(
+async function bundleRepo(
   fleet: Fleet,
   sprite: string,
   recordDir: string,
@@ -226,120 +271,37 @@ async function collect(
   await call(
     fleet,
     sprite,
-    'mkdir -p out/runs && touch out/phases.jsonl && git -C cantiere bundle create "$HOME/out/repo.bundle" --all',
+    'mkdir -p out && git -C cantiere bundle create "$HOME/out/repo.bundle" --all',
   );
   await fleet.pull(sprite, "out/repo.bundle", join(recordDir, "repo.bundle"));
+}
+
+async function collect(
+  fleet: Fleet,
+  sprite: string,
+  recordDir: string,
+): Promise<void> {
+  await call(fleet, sprite, "mkdir -p out/runs && touch out/phases.jsonl");
+  await bundleRepo(fleet, sprite, recordDir);
   await fleet.pull(sprite, "out/phases.jsonl", join(recordDir, "phases.jsonl"));
   await rm(join(recordDir, "transcripts"), { recursive: true, force: true });
   await fleet.pull(sprite, "out/runs", join(recordDir, "transcripts"));
 }
 
-/** The routine's state file: what is in flight, what is done, and what it is waiting for. */
-export interface RoutineState {
-  dispatched: {
-    cantiere: string;
-    work_order: string;
-    phase: number;
-    id: string;
-  } | null;
-  completed: { cantiere: string; work_order: string }[];
-  /** What the routine is waiting for, and until when. */
-  wait: Wait | null;
-  /** Every wait on the seat's usage the routine has sat out. */
-  waits: {
-    cantiere: string;
-    work_order: string;
-    reason: HandBackReason;
-    from: string;
-    until: string;
-  }[];
-  /** The cantieri that ended before their work orders did, and why. */
-  stopped: Record<string, "usage_limit">;
-  /** Why the routine stopped, when it did. */
-  error: string | null;
-}
+const START_RUNNER = `nohup bun collaudo/runner.js --dispatch collaudo/dispatch.json --bundle "$HOME/bundle" --repo "$HOME/cantiere" --out "$HOME/out" --token-file "$HOME/${CLAUDE_TOKEN}" > out/runner.log 2>&1 < /dev/null &`;
 
-const emptyState = (): RoutineState => ({
-  dispatched: null,
-  completed: [],
-  wait: null,
-  waits: [],
-  stopped: {},
-  error: null,
-});
-
-export function parseState(text: string): RoutineState {
-  const state = emptyState();
-  const v: unknown = JSON.parse(text);
-  if (!isObj(v)) return state;
-  const d = v["dispatched"];
-  if (
-    isObj(d) &&
-    typeof d["cantiere"] === "string" &&
-    typeof d["work_order"] === "string" &&
-    typeof d["phase"] === "number" &&
-    typeof d["id"] === "string"
-  ) {
-    state.dispatched = {
-      cantiere: d["cantiere"],
-      work_order: d["work_order"],
-      phase: d["phase"],
-      id: d["id"],
-    };
-  }
-  if (Array.isArray(v["completed"])) {
-    for (const c of v["completed"] as unknown[]) {
-      if (
-        isObj(c) &&
-        typeof c["cantiere"] === "string" &&
-        typeof c["work_order"] === "string"
-      ) {
-        state.completed.push({
-          cantiere: c["cantiere"],
-          work_order: c["work_order"],
-        });
-      }
-    }
-  }
-  const w = v["wait"];
-  if (
-    isObj(w) &&
-    typeof w["reason"] === "string" &&
-    typeof w["until"] === "string"
-  ) {
-    state.wait = { reason: w["reason"], until: w["until"] };
-  }
-  if (Array.isArray(v["waits"])) {
-    for (const entry of v["waits"] as unknown[]) {
-      if (
-        isObj(entry) &&
-        typeof entry["cantiere"] === "string" &&
-        typeof entry["work_order"] === "string" &&
-        isHandBackReason(entry["reason"]) &&
-        typeof entry["from"] === "string" &&
-        typeof entry["until"] === "string"
-      ) {
-        state.waits.push({
-          cantiere: entry["cantiere"],
-          work_order: entry["work_order"],
-          reason: entry["reason"],
-          from: entry["from"],
-          until: entry["until"],
-        });
-      }
-    }
-  }
-  const stopped = v["stopped"];
-  if (isObj(stopped)) {
-    for (const [id, cause] of Object.entries(stopped)) {
-      if (cause === "usage_limit") state.stopped[id] = cause;
-    }
-  }
-  if (typeof v["error"] === "string") state.error = v["error"];
-  return state;
-}
-
-const START_RUNNER = `mkdir -p out && nohup bun collaudo/runner.js --dispatch collaudo/dispatch.json --bundle "$HOME/bundle" --repo "$HOME/cantiere" --out "$HOME/out" --token-file "$HOME/${CLAUDE_TOKEN}" > out/runner.log 2>&1 < /dev/null &`;
+/**
+ * Starts the runner for a dispatch unless it is already running or has already finished. The
+ * pid file names the dispatch its runner serves, so the tail of the last runner can't pass for it.
+ */
+const ensureRunner = (id: string): string =>
+  [
+    "mkdir -p out",
+    `read -r pid served 2>/dev/null < out/runner.pid; if [ "$served" = ${shellQuote(id)} ] && kill -0 "$pid" 2>/dev/null; then exit 0; fi`,
+    `if grep -qF ${shellQuote(`"dispatch":"${id}"`)} out/done.json 2>/dev/null; then exit 0; fi`,
+    START_RUNNER,
+    `echo "$! ${id}" > out/runner.pid`,
+  ].join("\n");
 
 /** The list started `by` places in, wrapping round. */
 const rotate = <T>(list: T[], by: number): T[] => {
@@ -351,7 +313,7 @@ const rotate = <T>(list: T[], by: number): T[] => {
 async function markEnded(
   archiveDir: string,
   at: Date,
-  stopped: RoutineState["stopped"],
+  state: RoutineState,
 ): Promise<void> {
   const file = Bun.file(join(archiveDir, "gara.json"));
   if (!(await file.exists())) return;
@@ -359,7 +321,16 @@ async function markEnded(
   if (!isObj(meta) || (meta["ended_at"] ?? null) !== null) return;
   await Bun.write(
     file,
-    `${JSON.stringify({ ...meta, ended_at: at.toISOString(), stopped }, null, 2)}\n`,
+    `${JSON.stringify(
+      {
+        ...meta,
+        ended_at: at.toISOString(),
+        stopped: state.stopped,
+        recoveries: state.recoveries,
+      },
+      null,
+      2,
+    )}\n`,
   );
 }
 
@@ -369,13 +340,16 @@ async function markEnded(
  * into the archive. Why it stopped, if it did, goes into the state file.
  */
 export async function runGara(options: RoutineOptions): Promise<void> {
-  const state = emptyState();
-  const save = () =>
-    Bun.write(
-      join(options.archiveDir, "state.json"),
-      `${JSON.stringify(state, null, 2)}\n`,
-    );
+  const file = join(options.archiveDir, "state.json");
   await mkdir(options.archiveDir, { recursive: true });
+  const state = (await Bun.file(file).exists())
+    ? parseState(await Bun.file(file).text())
+    : emptyState();
+  state.error = null;
+  const save = async () => {
+    await Bun.write(`${file}.tmp`, `${JSON.stringify(state, null, 2)}\n`);
+    await rename(`${file}.tmp`, file);
+  };
   await save();
   try {
     await drive(options, state, save);
@@ -402,12 +376,13 @@ async function dispatchOnce(
   site: Site,
   workOrder: string,
   fromPhase: number,
-  attempt: number,
+  id: string,
 ): Promise<DoneMarker> {
-  const { options, state, save, clock, pacer } = course;
+  const { options, state, save, clock, pacer, pollMs } = course;
   const { fleet } = options;
   const { sprite } = site.cantiere;
-  const id = `${site.cantiere.id}:${workOrder}:${fromPhase}:${attempt}`;
+  // A routine that restarts keeps the deadline the dead one set, so a wedge isn't found twice as late.
+  const resumedWait = state.dispatched?.id === id ? state.wait : null;
   state.dispatched = {
     cantiere: site.cantiere.id,
     work_order: workOrder,
@@ -423,38 +398,97 @@ async function dispatchOnce(
     utilisation: pacer.reading,
   };
   await Bun.write(dispatchFile, JSON.stringify(dispatch));
-  await fleet.push(sprite, dispatchFile, "collaudo/dispatch.json");
-  const deadline = clock.now() + site.timeoutMs + WEDGE_GRACE_MS;
-  await call(fleet, sprite, START_RUNNER);
+  const deadline =
+    resumedWait === null
+      ? clock.now() + site.timeoutMs + WEDGE_GRACE_MS
+      : Date.parse(resumedWait.until);
+  await until(sprite, clock, pollMs, undefined, async () => {
+    await reach(() =>
+      fleet.push(sprite, dispatchFile, "collaudo/dispatch.json"),
+    );
+    const started = await ask(fleet, sprite, ensureRunner(id));
+    if (started.code !== 0) {
+      throw new Error(`${sprite}: the runner would not start for ${id}`);
+    }
+    return true;
+  });
   state.wait = {
     reason: `awaiting the done-marker of ${id} from ${sprite}`,
     until: new Date(deadline).toISOString(),
   };
   await save();
-  const marker = await awaitMarker(
-    fleet,
-    sprite,
-    id,
-    deadline,
-    clock,
-    course.pollMs,
-  );
-  await collect(fleet, sprite, site.recordDir);
-  site.collected = true;
+  const marker = await until(sprite, clock, pollMs, deadline, async () => {
+    const read = await ask(fleet, sprite, "cat out/done.json 2>/dev/null");
+    const found = read.code === 0 ? parseMarker(read.stdout) : undefined;
+    return found?.dispatch === id ? found : null;
+  });
+  await until(sprite, clock, pollMs, undefined, async () => {
+    await reach(() => collect(fleet, sprite, site.recordDir));
+    return true;
+  });
   const last = (await readRecords(join(site.recordDir, "phases.jsonl"))).at(-1);
   if (last !== undefined) pacer.observe(readingOf(last));
-  state.dispatched = null;
-  state.wait = null;
-  await save();
   return marker;
 }
 
-type Ending = "finished" | "stopped" | "ceiling";
+const completedWedges = (state: RoutineState, site: Site): number =>
+  (state.recoveries[site.cantiere.id] ?? []).filter(
+    (r) => r.work_order !== null,
+  ).length;
+
+/** Replaces a worker with a fresh Sprite from the archive; a crash midway is picked up on restart. */
+async function replaceWorker(course: Course, site: Site): Promise<void> {
+  const { options, state, save } = course;
+  const id = site.cantiere.id;
+  if (!state.restoring.includes(id)) state.restoring.push(id);
+  await save();
+  await restoreWorker(options, site);
+  state.restoring = state.restoring.filter((r) => r !== id);
+  await save();
+}
+
+/**
+ * Replaces a wedged worker and records the wedge. The work order is re-run only the first time;
+ * false is a second wedge, which ends the cantiere.
+ */
+async function recover(
+  course: Course,
+  site: Site,
+  workOrder: string,
+  wedge: Wedged,
+): Promise<boolean> {
+  const { state } = course;
+  const rerun = completedWedges(state, site) === 0;
+  const found = wedge.description;
+  (state.recoveries[site.cantiere.id] ??= []).push({
+    work_order: workOrderNumber(workOrder),
+    note: rerun
+      ? `worker wedged (${found}); replaced by a fresh Sprite restored from the last archived bundle, and the work order re-run`
+      : `worker wedged again (${found}); the cantiere was stopped by infrastructure failure`,
+  });
+  state.dispatched = null;
+  state.wait = null;
+  await replaceWorker(course, site);
+  return rerun;
+}
+
+type Ending = "finished" | "stopped" | "failed" | "ceiling";
+
+const sameWorkOrder = (
+  dispatched: RoutineState["dispatched"],
+  site: Site,
+  workOrder: string,
+) =>
+  dispatched?.cantiere === site.cantiere.id &&
+  dispatched.work_order === workOrder;
 
 /**
  * Takes one cantiere through one work order. A phase the gate held back is dispatched again after
- * the reset, and so is one that hit the usage limit, but only once. Reports why it can't go on
- * when it can't.
+ * the reset, and so is one that hit the usage limit, but only once. A wedged worker is replaced
+ * and the dispatch made again, once. Reports why it can't go on when it can't.
+ *
+ * Where it is lives in the state file, so a routine that restarts picks up the dispatch in flight,
+ * or the wait, rather than starting the work order over.
  */
 async function carryOut(
   course: Course,
@@ -462,43 +496,85 @@ async function carryOut(
   workOrderIndex: number,
 ): Promise<Ending> {
   const { state, save, pacer } = course;
+  const id = site.cantiere.id;
   const workOrder = course.workOrders[workOrderIndex] ?? "";
-  let from = 0;
-  let attempt = 0;
-  let rerun = false;
+  const existing = state.cursors[id];
+  const cursor: Cursor =
+    existing?.work_order === workOrder
+      ? existing
+      : { work_order: workOrder, from: 0, attempt: 0, rerun: false };
+  state.cursors[id] = cursor;
   for (;;) {
-    if (pacer.weeklyCeilingReached()) return "ceiling";
-    const marker = await dispatchOnce(course, site, workOrder, from, attempt++);
+    if (completedWedges(state, site) >= 2) return "failed";
+    const inFlight = sameWorkOrder(state.dispatched, site, workOrder)
+      ? state.dispatched
+      : null;
+    if (inFlight === null) {
+      if (cursor.resume_at !== undefined) {
+        await pacer.sit({
+          reason: `${id} waits for the seat's usage to reset`,
+          until: cursor.resume_at,
+        });
+        delete cursor.resume_at;
+        await save();
+      }
+      if (pacer.weeklyCeilingReached()) return "ceiling";
+    }
+    const dispatchId =
+      inFlight?.id ?? `${id}:${workOrder}:${cursor.from}:${cursor.attempt++}`;
+    let marker: DoneMarker;
+    try {
+      marker = await dispatchOnce(
+        course,
+        site,
+        workOrder,
+        cursor.from,
+        dispatchId,
+      );
+    } catch (error) {
+      if (!(error instanceof Wedged)) throw error;
+      if (await recover(course, site, workOrder, error)) continue;
+      return "failed";
+    }
+    state.dispatched = null;
+    state.wait = null;
     if (marker.status === "complete") {
-      state.completed.push({
-        cantiere: site.cantiere.id,
-        work_order: workOrder,
-      });
-      site.next = { workOrder: workOrderIndex + 1, phase: 0 };
+      state.completed.push({ cantiere: id, work_order: workOrder });
+      state.next[id] = { work_order: workOrderIndex + 1, phase: 0 };
+      delete state.cursors[id];
       await save();
       return "finished";
     }
     const reason = marker.reason ?? "paused_for_headroom";
-    const index = marker.next_phase?.index ?? from;
-    site.next = { workOrder: workOrderIndex, phase: index + 1 };
-    if (pacer.weeklyCeilingReached()) return "ceiling";
-    if (reason === "usage_limit") {
-      if (rerun) return "stopped";
-      rerun = true;
-    }
-    if (pacer.untilReset(marker.reset_at) > MAX_WAIT_MS) return "stopped";
-    const waited = await pacer.waitForReset(
+    const index = marker.next_phase?.index ?? cursor.from;
+    state.next[id] = { work_order: workOrderIndex, phase: index + 1 };
+    cursor.from = index;
+    const secondLimit = reason === "usage_limit" && cursor.rerun;
+    if (reason === "usage_limit") cursor.rerun = true;
+    const ceiling = pacer.weeklyCeilingReached();
+    const stop = secondLimit || pacer.untilReset(marker.reset_at) > MAX_WAIT_MS;
+    const wait = pacer.plan(
       marker.reset_at,
-      `${site.cantiere.id} ${reason === "usage_limit" ? "hit the usage limit" : "waits for headroom"}`,
+      `${id} ${reason === "usage_limit" ? "hit the usage limit" : "waits for headroom"}`,
     );
-    state.waits.push({
-      cantiere: site.cantiere.id,
-      work_order: workOrder,
-      reason,
-      ...waited,
-    });
+    if (!ceiling && !stop) {
+      state.waits.push({
+        cantiere: id,
+        work_order: workOrder,
+        reason,
+        from: wait.from,
+        until: wait.until,
+      });
+      cursor.resume_at = wait.until;
+    }
+    // One save for where the cantiere stands and what it waits for: a routine that dies between
+    // them would otherwise dispatch again before the reset.
     await save();
-    from = index;
+    if (ceiling) return "ceiling";
+    if (stop) return "stopped";
+    await pacer.sit(wait);
+    delete cursor.resume_at;
+    await save();
   }
 }
 
@@ -509,23 +585,25 @@ const isStopped = (state: RoutineState, site: Site): boolean =>
  * Ends a cantiere before its work orders are done: what it never ran is `not_run`. A cantiere
  * already finished or stopped is left as it is.
  */
-async function stopSite(course: Course, site: Site): Promise<void> {
+async function stopSite(
+  course: Course,
+  site: Site,
+  cause: StopCause,
+): Promise<void> {
   const { options, state, save } = course;
   const { fleet } = options;
   const { sprite } = site.cantiere;
-  if (site.next.workOrder >= course.workOrders.length) return;
+  const next = state.next[site.cantiere.id] ?? { work_order: 0, phase: 0 };
+  if (next.work_order >= course.workOrders.length) return;
   if (isStopped(state, site)) return;
-  if (!site.collected) {
-    await collect(fleet, sprite, site.recordDir);
-    site.collected = true;
-  }
+  await collect(fleet, sprite, site.recordDir);
   const commit = (
     await call(fleet, sprite, "git -C cantiere rev-parse HEAD")
   ).trim();
   const records = course.workOrders
-    .slice(site.next.workOrder)
+    .slice(next.work_order)
     .flatMap((workOrder, i) =>
-      site.phases.slice(i === 0 ? site.next.phase : 0).map((phase) =>
+      site.phases.slice(i === 0 ? next.phase : 0).map((phase) =>
         JSON.stringify(
           notRunRecord({
             work_order: workOrder,
@@ -538,14 +616,22 @@ async function stopSite(course: Course, site: Site): Promise<void> {
       ),
     );
   if (records.length > 0) {
-    await appendFile(
-      join(site.recordDir, "phases.jsonl"),
-      `${records.join("\n")}\n`,
-    );
+    const file = join(site.recordDir, "phases.jsonl");
+    const text = `${records.join("\n")}\n`;
+    const existing = await Bun.file(file)
+      .text()
+      .catch(() => "");
+    // A routine that died after appending these, before saying so, must not append them twice.
+    if (!existing.endsWith(text)) await appendFile(file, text);
   }
-  state.stopped[site.cantiere.id] = "usage_limit";
+  state.stopped[site.cantiere.id] = cause;
   await save();
 }
+
+const finished = (state: RoutineState, site: Site, workOrder: string) =>
+  state.completed.some(
+    (c) => c.cantiere === site.cantiere.id && c.work_order === workOrder,
+  );
 
 /** Runs the rounds in order; past the weekly ceiling every cantiere is stopped where it is. */
 async function runRounds(
@@ -556,13 +642,78 @@ async function runRounds(
   for (const [round, order] of rounds.entries()) {
     for (const site of order) {
       if (isStopped(course.state, site)) continue;
+      if (finished(course.state, site, course.workOrders[round] ?? "")) {
+        continue;
+      }
       const ending = await carryOut(course, site, round);
-      if (ending === "stopped") await stopSite(course, site);
+      if (ending === "stopped") await stopSite(course, site, "usage_limit");
+      if (ending === "failed") {
+        await stopSite(course, site, "infrastructure_failure");
+      }
       if (ending === "ceiling") {
-        for (const s of sites) await stopSite(course, s);
+        for (const s of sites) await stopSite(course, s, "usage_limit");
         return;
       }
     }
+  }
+}
+
+/**
+ * A cantiere's collaudo. A worker that stops answering during it is replaced once, from the final
+ * bundle, and the collaudo is given again.
+ */
+async function judge(course: Course, site: Site): Promise<void> {
+  const { options, state, clock, pacer } = course;
+  const { fleet } = options;
+  const { cantiere, recordDir } = site;
+  if (await Bun.file(join(recordDir, "collaudo.json")).exists()) return;
+  for (;;) {
+    try {
+      await collaudo({
+        fleet,
+        clock,
+        sprite: cantiere.sprite,
+        recordDir,
+        attemptedWorkOrders: attemptedWorkOrders(
+          await readRecords(join(recordDir, "phases.jsonl")),
+        ),
+        port: options.appPort ?? 8080,
+        startPollMs: options.startPollMs ?? 1000,
+        gate: pacer,
+      });
+      return;
+    } catch (error) {
+      const wedge = await wedgeBehind(course, site);
+      const earlier = state.recoveries[cantiere.id] ?? [];
+      if (wedge === undefined || earlier.some((r) => r.work_order === null)) {
+        throw error;
+      }
+      earlier.push({
+        work_order: null,
+        note: `worker wedged during the collaudo (${wedge}); replaced by a fresh Sprite restored from the final bundle, and the collaudo given again`,
+      });
+      state.recoveries[cantiere.id] = earlier;
+      await replaceWorker(course, site);
+    }
+  }
+}
+
+/** Why the worker is wedged, when a failed call to it was the wedge's doing; undefined when it answers. */
+async function wedgeBehind(
+  course: Course,
+  site: Site,
+): Promise<string | undefined> {
+  const { fleet } = course.options;
+  const { sprite } = site.cantiere;
+  try {
+    await until(sprite, course.clock, course.pollMs, undefined, async () => {
+      await ask(fleet, sprite, "true");
+      return true;
+    });
+    return undefined;
+  } catch (error) {
+    if (error instanceof Wedged) return error.description;
+    throw error;
   }
 }
 
@@ -592,8 +743,6 @@ async function drive(
       phases,
       timeoutMs: phases.reduce((sum, p) => sum + timeoutMs(p.timeout), 0),
       claudeVersion: "",
-      next: { workOrder: 0, phase: 0 },
-      collected: false,
     });
   }
   const workOrders = await listWorkOrders(
@@ -601,7 +750,10 @@ async function drive(
     gara.workOrders,
   );
   const heads = new Map<Template, string | undefined>();
-  for (const template of gara.templates) {
+  for (const site of sites) {
+    if (state.provisioned.includes(site.cantiere.id)) continue;
+    const { template } = site;
+    if (heads.has(template)) continue;
     heads.set(
       template,
       template.scaffold === ""
@@ -611,7 +763,17 @@ async function drive(
   }
   for (const site of sites) {
     await mkdir(site.recordDir, { recursive: true });
+    if (state.provisioned.includes(site.cantiere.id)) {
+      site.claudeVersion = await recordedClaudeVersion(site.recordDir);
+      continue;
+    }
+    // A worker a dead routine left half set up is started again from nothing.
+    if (await fleet.exists(site.cantiere.sprite)) {
+      await fleet.destroy(site.cantiere.sprite);
+    }
     await provision(options, site, heads.get(site.template));
+    state.provisioned.push(site.cantiere.id);
+    await save();
   }
 
   // Started one place in, so that the first to run is not always the first template's first
@@ -634,7 +796,13 @@ async function drive(
     state.wait = wait;
     await save();
   });
-  pacer.observe(await probe(fleet));
+  Object.assign(pacer.reading, state.reading);
+  state.reading = pacer.reading;
+  if (!state.probed) {
+    pacer.observe(await probe(fleet));
+    state.probed = true;
+    await save();
+  }
   const course: Course = {
     options,
     state,
@@ -644,25 +812,15 @@ async function drive(
     pacer,
     workOrders,
   };
+  for (const site of sites) {
+    if (state.restoring.includes(site.cantiere.id)) {
+      await replaceWorker(course, site);
+    }
+  }
   await runRounds(course, sites, rounds);
 
-  for (const site of sites) {
-    const { cantiere, recordDir } = site;
-    if (await Bun.file(join(recordDir, "collaudo.json")).exists()) continue;
-    await collaudo({
-      fleet,
-      clock,
-      sprite: cantiere.sprite,
-      recordDir,
-      attemptedWorkOrders: attemptedWorkOrders(
-        await readRecords(join(recordDir, "phases.jsonl")),
-      ),
-      port: options.appPort ?? 8080,
-      startPollMs: options.startPollMs ?? 1000,
-      gate: pacer,
-    });
-  }
-  await markEnded(options.archiveDir, new Date(clock.now()), state.stopped);
+  for (const site of sites) await judge(course, site);
+  await markEnded(options.archiveDir, new Date(clock.now()), state);
   if (options.email !== undefined) {
     await sendVerdictEmail({
       archiveDir: options.archiveDir,
@@ -670,4 +828,14 @@ async function drive(
       ...options.email,
     });
   }
+}
+
+/** The harness version a worker's provisioning recorded. */
+async function recordedClaudeVersion(recordDir: string): Promise<string> {
+  const recorded: unknown = await Bun.file(
+    join(recordDir, "provisioning.json"),
+  ).json();
+  const toolchain = isObj(recorded) ? recorded["toolchain"] : undefined;
+  const line = isObj(toolchain) ? toolchain["claude"] : undefined;
+  return harnessVersion(typeof line === "string" ? line : "");
 }

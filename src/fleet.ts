@@ -52,6 +52,9 @@ export interface Fleet {
   destroy(name: string): Promise<void>;
 }
 
+/** A call to a Sprite that got no answer: it failed to go through, or hit its timeout. */
+export class Unanswered extends Error {}
+
 /** What one call to a Sprite may take, unless it says otherwise. */
 export const CALL_MS = 60_000;
 
@@ -88,7 +91,8 @@ export interface HeadlessSession {
   timeoutMs: number;
 }
 
-const shellQuote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
+export const shellQuote = (text: string) =>
+  `'${text.replaceAll("'", `'\\''`)}'`;
 
 /** Runs the session with its events streamed as JSON on stdout. A failed session is returned. */
 export function runHeadless(

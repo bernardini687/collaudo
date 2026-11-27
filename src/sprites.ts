@@ -8,6 +8,7 @@ import {
   type ExecResult,
   type FetchResult,
   type Fleet,
+  shellQuote,
 } from "./fleet.ts";
 import { MAIN_SPRITE, SPRITE_PREFIX } from "./gara.ts";
 import { run as runLocal } from "./repo.ts";
@@ -79,8 +80,6 @@ const SERVICE_START = "2s";
 /** Keeps `~/bin` first, where launch ships the `collaudo` command. */
 const BIN_FIRST = 'export PATH="$HOME/bin:$PATH"';
 const WRAPPER = `${BIN_FIRST}; exec "$@"`;
-
-const quote = (word: string): string => `'${word.replaceAll("'", `'\\''`)}'`;
 
 const localTar = (args: string[], stdin?: Buffer): Promise<Buffer> =>
   runLocal(["tar", ...args], {
@@ -255,7 +254,7 @@ export function spritesFleet(options: SpritesFleetOptions): Fleet {
         await write(name, tmp, await localTar(["-cf", "-", "-C", local, "."]));
         await shOrThrow(
           name,
-          `mkdir -p ${quote(remotePath)} && tar -xf ${quote(tmp)} -C ${quote(remotePath)}; code=$?; rm -f ${quote(tmp)}; exit $code`,
+          `mkdir -p ${shellQuote(remotePath)} && tar -xf ${shellQuote(tmp)} -C ${shellQuote(remotePath)}; code=$?; rm -f ${shellQuote(tmp)}; exit $code`,
         );
         return;
       }
@@ -270,7 +269,7 @@ export function spritesFleet(options: SpritesFleetOptions): Fleet {
     async pull(name, remotePath, local) {
       named(name);
       const isDirectory =
-        (await sh(name, `test -d ${quote(remotePath)}`)).code === 0;
+        (await sh(name, `test -d ${shellQuote(remotePath)}`)).code === 0;
       if (!isDirectory) {
         await mkdir(dirname(local), { recursive: true });
         await Bun.write(local, await read(name, remotePath));
@@ -279,14 +278,14 @@ export function spritesFleet(options: SpritesFleetOptions): Fleet {
       const tmp = transferName();
       await shOrThrow(
         name,
-        `mkdir -p ${TRANSFER_DIR} && tar -cf ${quote(tmp)} -C ${quote(remotePath)} .`,
+        `mkdir -p ${TRANSFER_DIR} && tar -cf ${shellQuote(tmp)} -C ${shellQuote(remotePath)} .`,
       );
       try {
         const tar = await read(name, tmp);
         await mkdir(local, { recursive: true });
         await localTar(["-xf", "-", "-C", local], tar);
       } finally {
-        await sh(name, `rm -f ${quote(tmp)}`).catch(() => {});
+        await sh(name, `rm -f ${shellQuote(tmp)}`).catch(() => {});
       }
     },
 
@@ -296,7 +295,7 @@ export function spritesFleet(options: SpritesFleetOptions): Fleet {
       const body = [
         "#!/bin/bash",
         BIN_FIRST,
-        `exec ${[service.cmd, ...service.args].map((w) => quote(w)).join(" ")}`,
+        `exec ${[service.cmd, ...service.args].map((w) => shellQuote(w)).join(" ")}`,
         "",
       ].join("\n");
       await write(name, script, Buffer.from(body), 0o755);

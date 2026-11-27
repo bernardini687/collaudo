@@ -11,6 +11,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildBundle } from "../src/build.ts";
 import { MAIN_SPRITE, parseGara } from "../src/gara.ts";
+import { parseState } from "../src/routine-state.ts";
 import { buildRunner } from "../src/runner-build.ts";
 import {
   listWorkOrders,
@@ -45,6 +46,16 @@ export const sh = async (cwd: string, ...cmd: string[]): Promise<string> => {
   if (code !== 0) throw new Error(`${cmd.join(" ")} failed`);
   return out.trim();
 };
+
+export const readState = async (archiveDir: string) =>
+  parseState(await readFile(join(archiveDir, "state.json"), "utf8"));
+
+/** How many sessions took a phase, as opposed to the probe's and the reviewer's. */
+export const phaseSessions = async (scriptPath: string): Promise<number> =>
+  (await readFile(`${scriptPath}.calls`, "utf8"))
+    .trim()
+    .split("\n")
+    .filter((line) => line.includes(`/cantiere"`)).length;
 
 export const readJson = async (path: string): Promise<unknown> =>
   JSON.parse(await readFile(path, "utf8"));
@@ -114,8 +125,8 @@ export const record = async (archiveDir: string): Promise<CollaudoRecord> => {
 
 /** Registers the hooks of a test file that runs a gara against the fake fleet; call it once at the top level. */
 export function useRig() {
-  let fleet = new FakeFleet("/nonexistent");
-  let dir = "";
+  const fleets: FakeFleet[] = [];
+  const dirs: string[] = [];
   /** The bundles and runner never change between tests, so they are built once. */
   let built = {
     dir: "",
@@ -146,8 +157,10 @@ export function useRig() {
   });
 
   afterEach(async () => {
-    await fleet.destroyAll();
-    await rm(dir, { recursive: true, force: true });
+    for (const fleet of fleets.splice(0)) await fleet.destroyAll();
+    for (const dir of dirs.splice(0)) {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   async function setup(
@@ -174,7 +187,8 @@ export function useRig() {
       archive?: boolean;
     } = {},
   ) {
-    dir = await mkdtemp(join(tmpdir(), "routine-"));
+    const dir = await mkdtemp(join(tmpdir(), "routine-"));
+    dirs.push(dir);
     const config = `
 name: gara-1
 blueprint: kanban@v1
@@ -214,11 +228,12 @@ work_orders: ${workOrders}
       `#!/bin/sh\nexec bun ${JSON.stringify(join(REPO, "src", "index.ts"))} "$@"\n`,
     );
     await chmod(collaudoBin, 0o755);
-    fleet = new FakeFleet(join(dir, "fleet"), {
+    const fleet = new FakeFleet(join(dir, "fleet"), {
       PATH: binDir,
       FAKE_CLAUDE_SCRIPT: scriptPath,
       PLAYWRIGHT_BROWSERS_PATH: BROWSERS,
     });
+    fleets.push(fleet);
     await fleet.create(MAIN_SPRITE, [MAIN_SPRITE]);
     await fleet.push(MAIN_SPRITE, claudeTokenFile, "secrets/claude-token");
     const clock = virtualClock();
@@ -248,7 +263,7 @@ work_orders: ${workOrders}
       await writeFile(recipientFile, "author@example.test\n");
       email = { mailer, recipientFile };
     }
-    const run = () =>
+    const run = (overrides: Partial<RoutineOptions> = {}) =>
       runGara({
         gara,
         bundles,
@@ -264,6 +279,7 @@ work_orders: ${workOrders}
           : { clock, startPollMs: 1000 }),
         appPort,
         ...(email === undefined ? {} : { email }),
+        ...overrides,
       });
     return { run, archiveDir, scriptPath, fleet, dir, clock };
   }

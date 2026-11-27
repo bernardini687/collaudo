@@ -103,7 +103,7 @@ interface Meta {
   tornDown: boolean;
   workOrders: string[];
   stopped: Map<string, Cause>;
-  recoveries: Map<string, { workOrder: number; note: string }[]>;
+  recoveries: Map<string, { workOrder: number | null; note: string }[]>;
   urls: Map<string, string>;
 }
 
@@ -162,7 +162,10 @@ function parseMeta(raw: unknown): Meta {
       throw new Error(`archive: unknown stop cause for ${id}`);
     stopped.set(id, known);
   }
-  const recoveries = new Map<string, { workOrder: number; note: string }[]>();
+  const recoveries = new Map<
+    string,
+    { workOrder: number | null; note: string }[]
+  >();
   for (const [id, list] of Object.entries(
     obj(m["recoveries"] ?? {}, "recoveries"),
   )) {
@@ -171,7 +174,7 @@ function parseMeta(raw: unknown): Meta {
       (Array.isArray(list) ? list : []).map((entry: unknown) => {
         const e = obj(entry, "a recovery");
         return {
-          workOrder: Number(e["work_order"]),
+          workOrder: e["work_order"] === null ? null : Number(e["work_order"]),
           note: str(e["note"], "a recovery note"),
         };
       }),
@@ -327,8 +330,12 @@ async function certificate(
     }
   }
   for (const r of meta.recoveries.get(cantiere.id) ?? []) {
-    incidents.push(`WO${r.workOrder}: ${r.note}`);
-    incidentOrders.add(r.workOrder);
+    if (r.workOrder === null) {
+      incidents.push(`Collaudo: ${r.note}`);
+    } else {
+      incidents.push(`WO${r.workOrder}: ${r.note}`);
+      incidentOrders.add(r.workOrder);
+    }
   }
   const works = meta.workOrders.map((path): Work => {
     const number = workOrderNumber(path);

@@ -109,7 +109,7 @@ async function runSuiteOnMain(options: CollaudoOptions): Promise<TestResult[]> {
 
 /**
  * A cantiere's collaudo: start its app, judge it with the hidden suite, apply the shared checker,
- * record the result, then take the Claude token off the worker and open its URL.
+ * take the Claude token off the worker, open its URL, then record the result.
  */
 export async function collaudo(options: CollaudoOptions): Promise<void> {
   const { fleet, sprite } = options;
@@ -126,6 +126,10 @@ export async function collaudo(options: CollaudoOptions): Promise<void> {
     recordDir: options.recordDir,
     gate: options.gate,
   });
+  await call(fleet, sprite, `rm -f ${CLAUDE_TOKEN}`);
+  await fleet.setUrlAuth(sprite, "public");
+  // The record comes last: it is what says the collaudo is done, so a routine that restarts
+  // before it is written gives the collaudo again.
   await Bun.write(
     join(options.recordDir, "collaudo.json"),
     `${JSON.stringify(
@@ -141,6 +145,4 @@ export async function collaudo(options: CollaudoOptions): Promise<void> {
       2,
     )}\n`,
   );
-  await call(fleet, sprite, `rm -f ${CLAUDE_TOKEN}`);
-  await fleet.setUrlAuth(sprite, "public");
 }
