@@ -1,7 +1,5 @@
 # Collaudo
 
-![bun](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fbernardini687%2Fcollaudo%2Fmain%2Fpackage.json&query=%24.packageManager&label=&logo=bun&color=black)
-
 An empirical benchmark of whether starter templates and agent workflows change the quality of what a coding agent builds. See [GLOSSARY.md](GLOSSARY.md) for the vocabulary.
 
 ## Commands
