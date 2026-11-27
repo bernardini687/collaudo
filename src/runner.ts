@@ -72,7 +72,7 @@ interface ManifestPhase {
   timeout: string;
 }
 
-export const GATE = 0.9;
+const GATE = 0.9;
 const KILL_AFTER_MS = 30_000;
 export const RUNNER_IDENTITY = [
   "-c",
@@ -150,7 +150,7 @@ async function git(repo: string, ...args: string[]): Promise<string> {
 }
 
 /** The windows at or over the gate. */
-function closedWindows(reading: Reading): Window[] {
+export function closedWindows(reading: Reading): Window[] {
   return [reading.five_hour, reading.seven_day].filter(
     (w): w is Window => w !== undefined && w.utilization >= GATE,
   );
@@ -172,7 +172,7 @@ const usage = (reading: Reading, first: number | null) => ({
   seven_day_last: reading.seven_day?.utilization ?? null,
 });
 
-function classify(session: Session, run: Run): Outcome {
+export function classify(session: Session, run: Run): Outcome {
   if (session.usageLimitHit) return "usage_limit";
   if (run.timedOut) return "timeout";
   if (run.code !== 0 || session.results === 0 || session.resultFailed) {

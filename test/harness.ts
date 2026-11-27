@@ -1,5 +1,6 @@
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { Mail, Mailer } from "../src/email.ts";
 
 /** What one fake `claude -p` invocation does, in order: edit files, print events, then exit or hang with a child holding its output open. */
 export interface FakeSession {
@@ -119,3 +120,12 @@ export const rejection = (promise: Promise<unknown>): Promise<unknown> =>
     () => {},
     (error: unknown) => error,
   );
+
+/** Records what it is given to send. */
+export class FakeMailer implements Mailer {
+  readonly sent: Mail[] = [];
+  send(mail: Mail): Promise<void> {
+    this.sent.push(mail);
+    return Promise.resolve();
+  }
+}

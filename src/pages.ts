@@ -1,3 +1,4 @@
+import { esc } from "./html.ts";
 import {
   addedLines,
   type Certificate,
@@ -6,13 +7,6 @@ import {
   sealGeometry,
   STORY_COUNT,
 } from "./verdict.ts";
-
-export const esc = (text: string | number): string =>
-  String(text)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
 
 const ROMAN_MONTHS = [
   "I",
@@ -281,7 +275,7 @@ function costSection(c: Certificate): string {
   );
 }
 
-const garaHref = (g: GaraVerdict): string =>
+export const garaHref = (g: GaraVerdict): string =>
   `/gare/${encodeURIComponent(g.name)}`;
 const certHref = (g: GaraVerdict, c: Certificate): string =>
   `${garaHref(g)}/${encodeURIComponent(c.id)}`;

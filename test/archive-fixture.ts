@@ -22,19 +22,19 @@ export const CASES = [
   { id: "silent", scaffold: "" },
 ];
 
-const configFor = (name: string, workOrders: number | "all") => `
+const configFor = (name: string) => `
 name: ${name}
 blueprint: kanban@kanban-v1
 templates:
 ${CASES.map((c) => `  - { name: ${c.id}, scaffold: "${c.scaffold}" }`).join("\n")}
 workflows: [workflows/a.yaml]
 repetitions: 1
-work_orders: ${workOrders}
+work_orders: 3
 foreword: A <quiet> night.
 notes: Mind the variance.
 `;
 
-function phase(wo: number, outcome = "ok", flags: object = {}) {
+function phase(wo: number, outcome = "ok") {
   return {
     work_order: WORK_ORDERS[wo - 1],
     phase: "implement",
@@ -45,7 +45,6 @@ function phase(wo: number, outcome = "ok", flags: object = {}) {
       head_moved: false,
       unexpected_skills: [],
       permission_denials: [],
-      ...flags,
     },
     wall_ms: 600_000,
     turns: 10,
@@ -153,7 +152,7 @@ export async function writeGara(
 ) {
   const dir = join(root, name);
   await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, "gara.yaml"), configFor(name, 3));
+  await writeFile(join(dir, "gara.yaml"), configFor(name));
   const cases: Record<string, Case> = {
     finished: { started: true, orders: [1, 2, 3], incident: true },
     dns: { started: false, orders: [1, 2, 3] },

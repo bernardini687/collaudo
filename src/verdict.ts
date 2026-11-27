@@ -392,7 +392,7 @@ async function certificate(
     harness: harnessOf(phases),
     toolchain: toolchainOf(provisioning),
     note: noteParts.length === 0 ? null : noteParts.join(" "),
-    cause: stopped ? (cause ?? null) : null,
+    cause: cause ?? null,
     start: { started, ms: collaudo.start_ms, lastLine: collaudo.last_line },
     checker: collaudo.checker,
     cost: {
@@ -415,7 +415,8 @@ export const addedLines = (c: Certificate): number =>
     0,
   );
 
-const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+export const plural = (n: number, noun: string) =>
+  `${n} ${noun}${n === 1 ? "" : "s"}`;
 
 function scopeOf(gara: Gara, workOrders: number): string {
   if (gara.workOrders === "all") return `all ${workOrders} work orders`;

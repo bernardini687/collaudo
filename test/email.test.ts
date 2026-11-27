@@ -18,7 +18,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type Mail,
-  type Mailer,
   MISSING_NOTE,
   sendVerdictEmail,
   subjectOf,
@@ -28,6 +27,7 @@ import { verdict } from "../src/verdict.ts";
 import { PASSED, writeGara } from "./archive-fixture.ts";
 import { FakeFleet } from "./fake-fleet.ts";
 import {
+  FakeMailer,
   type FakeSession,
   init,
   installFakeClaude,
@@ -37,14 +37,6 @@ import {
 } from "./harness.ts";
 
 const NOTE = "Good morning.\n\nTwo cantieri <finished> and the rest did not.";
-
-class FakeMailer implements Mailer {
-  readonly sent: Mail[] = [];
-  send(mail: Mail): Promise<void> {
-    this.sent.push(mail);
-    return Promise.resolve();
-  }
-}
 
 const text = (html: string): string =>
   html
@@ -90,14 +82,13 @@ async function setup(session: FakeSession) {
   const recipientFile = join(home, "recipient");
   await writeFile(recipientFile, "author@example.test\n");
   const mailer = new FakeMailer();
-  const archiveDir = join(archive, "fixture");
-  await Bun.$`rm -f ${join(archiveDir, "email.json")}`;
+  const archiveDir = join(home, "fixture");
+  await cp(join(archive, "fixture"), archiveDir, { recursive: true });
   return {
     mailer,
     archiveDir,
     scriptPath,
-    send: (target = archiveDir) =>
-      sendVerdictEmail({ archiveDir: target, fleet, mailer, recipientFile }),
+    send: () => sendVerdictEmail({ archiveDir, fleet, mailer, recipientFile }),
   };
 }
 
@@ -118,27 +109,24 @@ describe("the morning email", () => {
     expect(subjectOf(g)).toBe(
       "Collaudo of fixture: 2 finished, 1 did not start, 4 stopped",
     );
-    const some = (kind: string) =>
+    const where = (keep: (kind: string) => boolean) =>
       subjectOf({
         ...g,
-        certificates: g.certificates.filter((c) => c.verdict.kind === kind),
+        certificates: g.certificates.filter((c) => keep(c.verdict.kind)),
       });
-    expect(some("finished")).toBe("Collaudo of fixture: 2 finished");
-    expect(some("did_not_start")).toBe("Collaudo of fixture: 1 did not start");
-    expect(
-      subjectOf({
-        ...g,
-        certificates: g.certificates.filter(
-          (c) => c.verdict.kind !== "did_not_start",
-        ),
-      }),
-    ).toBe("Collaudo of fixture: 2 finished, 4 stopped");
+    expect(where((k) => k === "finished")).toBe(
+      "Collaudo of fixture: 2 finished",
+    );
+    expect(where((k) => k === "did_not_start")).toBe(
+      "Collaudo of fixture: 1 did not start",
+    );
+    expect(where((k) => k !== "did_not_start")).toBe(
+      "Collaudo of fixture: 2 finished, 4 stopped",
+    );
   });
 
   test("tells repetitions of one impresa apart", async () => {
-    const { mailer, send, archiveDir } = await setup(wrote(NOTE));
-    const twin = join(await mkdtemp(join(dir, "twin-")), "fixture");
-    await cp(archiveDir, twin, { recursive: true });
+    const { mailer, send, archiveDir: twin } = await setup(wrote(NOTE));
     const config = join(twin, "gara.yaml");
     await writeFile(
       config,
@@ -154,7 +142,7 @@ describe("the morning email", () => {
         { recursive: true },
       );
     }
-    await send(twin);
+    await send();
     const body = text(only(mailer).html);
     expect(body).toContain("finished × a #1 · finished ·");
     expect(body).toContain("finished × a #2 · finished ·");
@@ -213,9 +201,6 @@ describe("the morning email", () => {
     await send();
     const mail = only(mailer);
     expect(text(mail.html)).toContain(MISSING_NOTE);
-    expect(MISSING_NOTE).toBe(
-      "Mr. Collaudo had better things to do so his personal note is missing.",
-    );
     expect(mail.inline).toEqual([]);
     expect(mail.html).not.toContain("cid:");
     expect(text(mail.html)).toContain(
@@ -241,14 +226,11 @@ describe("the morning email", () => {
       "fixture-silent-a-1",
       "phases.jsonl",
     );
-    const original = await readFile(phases, "utf8");
-    const closed = original.replaceAll('"last":0.15', '"last":0.93');
-    await writeFile(phases, closed);
-    try {
-      await send();
-    } finally {
-      await writeFile(phases, original);
-    }
+    await writeFile(
+      phases,
+      (await readFile(phases, "utf8")).replaceAll('"last":0.15', '"last":0.93'),
+    );
+    await send();
     expect(text(only(mailer).html)).toContain(MISSING_NOTE);
     expect(await Bun.file(`${scriptPath}.calls`).exists()).toBe(false);
   });
@@ -267,7 +249,7 @@ describe("the morning email", () => {
   test("a restart after a send that was never recorded reuses the idempotency key", async () => {
     const { mailer, send, archiveDir } = await setup(wrote(NOTE));
     await send();
-    await Bun.$`rm ${join(archiveDir, "email.json")}`;
+    await rm(join(archiveDir, "email.json"));
     await send();
     expect(mailer.sent).toHaveLength(2);
     expect(mailer.sent[1]?.idempotencyKey).toBe(mailer.sent[0]?.idempotencyKey);

@@ -26,8 +26,6 @@ phases:
   - { name: simplify, prompt: "simplify since {work_order_base}", model: m, effort: low, timeout: 1m, steering: "", guards: {} }
 `;
 
-type Email = NonNullable<RoutineOptions["email"]>;
-
 export const sh = async (cwd: string, ...cmd: string[]): Promise<string> => {
   const proc = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "pipe" });
   const [out, code] = await Promise.all([
@@ -141,7 +139,7 @@ export function useRig() {
     }: {
       app?: "reference" | "broken";
       workOrders?: string;
-      mailer?: Email["mailer"];
+      mailer?: NonNullable<RoutineOptions["email"]>["mailer"];
     } = {},
   ) {
     dir = await mkdtemp(join(tmpdir(), "routine-"));
@@ -192,7 +190,7 @@ work_orders: ${workOrders}
     const clock = virtualClock();
     const archiveDir = join(dir, "archive");
     const appPort = 18_300 + Math.floor(Math.random() * 600);
-    let email: Email | undefined;
+    let email: RoutineOptions["email"];
     if (mailer !== undefined) {
       const recipientFile = join(dir, "recipient");
       await writeFile(recipientFile, "author@example.test\n");
