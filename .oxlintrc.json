@@ -19,6 +19,7 @@
     "typescript/consistent-type-imports": "error",
     "eslint/no-empty": "error",
     "import/no-cycle": "error",
+    "import/max-dependencies": ["error", { "max": 20 }],
     "eslint/no-unused-vars": "off",
     "promise/always-return": "off",
     "typescript/prefer-readonly-parameter-types": "off",
