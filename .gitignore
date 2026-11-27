@@ -1,3 +1,4 @@
 .scratch/
+.night-shift/
 node_modules/
 .env*
