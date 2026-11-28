@@ -7,7 +7,7 @@
     "collaudo": "src/index.ts"
   },
   "scripts": {
-    "check": "bun fmt --check && oxlint && knip && bun test",
+    "check": "bun fmt --check && oxlint && knip && bun test --parallel",
     "test:e2e": "bun test ./test/*.e2e.ts",
     "fix": "oxlint --fix; bun fmt"
   },

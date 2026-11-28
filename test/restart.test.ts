@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -88,25 +88,34 @@ describe("a routine killed and restarted mid-gara", () => {
     ],
   ];
 
+  let baseline: {
+    summary: Awaited<ReturnType<typeof summary>>;
+    phaseSessions: number;
+  };
+
+  beforeAll(async () => {
+    const uninterrupted = await rig.setup("", { ...GRID, sessions });
+    await uninterrupted.run();
+    baseline = {
+      summary: await summary(uninterrupted.archiveDir),
+      phaseSessions: await phaseSessions(uninterrupted.scriptPath),
+    };
+  }, 120_000);
+
   test.each(killPoints)(
     "ends in the same archive as an uninterrupted gara, %s",
     async (_, when) => {
-      const baseline = await rig.setup("", { ...GRID, sessions });
-      await baseline.run();
-
       const killed = await rig.setup("", { ...GRID, sessions });
       const doomed = killable(killed.fleet, when);
       void killed.run({ fleet: doomed.fleet });
       await doomed.killed;
       await killed.run();
 
-      expect(await summary(killed.archiveDir)).toEqual(
-        await summary(baseline.archiveDir),
-      );
+      expect(await summary(killed.archiveDir)).toEqual(baseline.summary);
       expect(await phaseSessions(killed.scriptPath)).toBe(
-        await phaseSessions(baseline.scriptPath),
+        baseline.phaseSessions,
       );
-      expect(await phaseSessions(killed.scriptPath)).toBe(8);
+      expect(baseline.phaseSessions).toBe(8);
       expect(await Bun.file(`${killed.scriptPath}.overlap`).exists()).toBe(
         false,
       );

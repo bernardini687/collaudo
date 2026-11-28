@@ -126,6 +126,19 @@ const virtualClock = () => {
   };
 };
 
+/** A port nothing listens on, from the OS, so test files running in parallel don't share one. */
+const freePort = (): number => {
+  const probe = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: () => new Response(),
+  });
+  const port = probe.port;
+  void probe.stop(true);
+  if (port === undefined) throw new Error("the OS gave no port");
+  return port;
+};
+
 const session = (file: string, app: "reference" | "broken") => ({
   edits: [
     { path: file, content: `${file}\n` },
@@ -282,7 +295,7 @@ work_orders: ${workOrders}
     await fleet.push(MAIN_SPRITE, claudeTokenFile, "secrets/claude-token");
     const clock = virtualClock();
     const archiveDir = join(dir, "archive");
-    const appPort = 18_300 + Math.floor(Math.random() * 600);
+    const appPort = freePort();
     let email: RoutineOptions["email"];
     if (mailer !== undefined || archive) {
       await mkdir(archiveDir, { recursive: true });
