@@ -164,6 +164,39 @@ describe("the collaudo of a finished cantiere", () => {
     expect((await fetch(fleet.urlOf(SPRITE))).status).toBe(502);
   });
 
+  test("sets the URL public again when the first setting did not take, and records that it opened", async () => {
+    const { run, archiveDir, fleet } = await rig.setup(SCAFFOLD);
+    const setUrlAuth = fleet.setUrlAuth.bind(fleet);
+    let sets = 0;
+    fleet.setUrlAuth = async (name, auth) => {
+      sets += 1;
+      if (sets > 1) await setUrlAuth(name, auth);
+    };
+    await run();
+    expect(sets).toBe(2);
+    expect(
+      await readJson(
+        join(archiveDir, "cantieri", "gara-1-tmpl-b-1", "collaudo.json"),
+      ),
+    ).toMatchObject({ url_public: true });
+  });
+
+  test("records a URL that never opened to the public, after setting it twice", async () => {
+    const { run, archiveDir, fleet } = await rig.setup(SCAFFOLD);
+    let sets = 0;
+    fleet.setUrlAuth = () => {
+      sets += 1;
+      return Promise.resolve();
+    };
+    await run();
+    expect(sets).toBe(2);
+    expect(
+      await readJson(
+        join(archiveDir, "cantieri", "gara-1-tmpl-b-1", "collaudo.json"),
+      ),
+    ).toMatchObject({ url_public: false });
+  });
+
   test("stops a server the phases left on the app's port, so it cannot answer for a fresh clone that does not start", async () => {
     const { run, archiveDir, appPort } = await rig.setup(SCAFFOLD);
     const stray = Bun.spawn(

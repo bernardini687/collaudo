@@ -189,6 +189,25 @@ async function reachability(options: CollaudoOptions): Promise<TestResult> {
 }
 
 /**
+ * Opens the app's URL to the public and checks it opened without a token, setting it again once if
+ * the Sprite's login still stands in front: the setting has been seen not to take.
+ */
+async function openUrl(options: CollaudoOptions): Promise<boolean> {
+  const { fleet, sprite } = options;
+  for (let sets = 0; sets < 2; sets++) {
+    await fleet.setUrlAuth(sprite, "public");
+    for (let tries = 0; tries < REACH_TRIES; tries++) {
+      const open = await fleet
+        .opensWithoutToken(sprite, { timeoutMs: REACH_MS })
+        .catch(() => {});
+      if (open === true) return true;
+      if (open === false) break;
+    }
+  }
+  return false;
+}
+
+/**
  * A cantiere's collaudo: start its app, judge it with the hidden suite, apply the shared checker,
  * take the Claude token off the worker, open its URL, then record the result.
  */
@@ -214,7 +233,7 @@ export async function collaudo(options: CollaudoOptions): Promise<void> {
     gate: options.gate,
   });
   await call(fleet, sprite, `rm -f ${CLAUDE_TOKEN}`);
-  await fleet.setUrlAuth(sprite, "public");
+  const urlPublic = await openUrl(options);
   // The record comes last: it is what says the collaudo is done, so a routine that restarts
   // before it is written gives the collaudo again.
   await writeJson(join(options.recordDir, "collaudo.json"), {
@@ -224,5 +243,6 @@ export async function collaudo(options: CollaudoOptions): Promise<void> {
     results,
     stories,
     checker,
+    url_public: urlPublic,
   });
 }

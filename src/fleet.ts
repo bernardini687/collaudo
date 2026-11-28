@@ -51,6 +51,14 @@ export interface Fleet {
     path: string,
     options: { timeoutMs: number },
   ): Promise<FetchResult>;
+  /**
+   * Whether `/` of the Sprite's URL opens without a token: false when the Sprite's login stands in
+   * front of it. A request that gets no answer in time throws.
+   */
+  opensWithoutToken(
+    name: string,
+    options: { timeoutMs: number },
+  ): Promise<boolean>;
   /** Where a Sprite is reached from outside, and the bearer token that opens it. */
   access(name: string): Promise<{ url: string; token: string }>;
   /** When the Sprite was last warm; liveness is never read from a single status. */

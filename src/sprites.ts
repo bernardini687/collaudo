@@ -227,6 +227,15 @@ export function spritesFleet(options: SpritesFleetOptions): Fleet {
     return { url, token };
   }
 
+  async function urlOf(name: string): Promise<string> {
+    let url = urls.get(name);
+    if (url === undefined) {
+      url = (await access(name)).url;
+      urls.set(name, url);
+    }
+    return url;
+  }
+
   /** Deletes the Service if it is there; its script stays. */
   async function deleteService(name: string, service: string): Promise<void> {
     const sprite = client.sprite(named(name));
@@ -366,11 +375,7 @@ export function spritesFleet(options: SpritesFleetOptions): Fleet {
     },
 
     async fetchUrl(name, path, { timeoutMs }): Promise<FetchResult> {
-      let url = urls.get(name);
-      if (url === undefined) {
-        url = (await access(name)).url;
-        urls.set(name, url);
-      }
+      const url = await urlOf(name);
       try {
         const response = await fetch(`${url.replace(/\/$/u, "")}${path}`, {
           headers: { authorization: `Bearer ${token}` },
@@ -380,6 +385,18 @@ export function spritesFleet(options: SpritesFleetOptions): Fleet {
       } catch (error) {
         throw scrub(error);
       }
+    },
+
+    async opensWithoutToken(name, { timeoutMs }) {
+      const response = await fetch(await urlOf(name), {
+        redirect: "manual",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      await response.body?.cancel();
+      const login = /sprites\.dev\/auth/u.test(
+        response.headers.get("location") ?? "",
+      );
+      return !login && response.status !== 401 && response.status !== 403;
     },
 
     access,

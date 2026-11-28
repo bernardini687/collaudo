@@ -139,6 +139,8 @@ interface Collaudo {
   last_line: string | null;
   stories: StoryVerdict[];
   checker: CheckerRecord;
+  /** Absent from records made before it was checked. */
+  url_public?: boolean;
 }
 
 const CAUSES: Record<string, Cause> = {
@@ -402,6 +404,9 @@ async function certificate(
       incidents.push(`WO${wo} ${p.phase}: ${problems.join(", ")}`);
       incidentOrders.add(wo);
     }
+  }
+  if (collaudo.url_public === false) {
+    incidents.push("Collaudo: the app's URL did not open to the public");
   }
   for (const r of meta.recoveries.get(cantiere.id) ?? []) {
     if (r.workOrder === null) {

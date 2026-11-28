@@ -86,6 +86,8 @@ interface Case {
   incident?: boolean;
   /** A work order whose later phase never ran. */
   partial?: number;
+  /** Its app's URL never opened to the public. */
+  urlClosed?: boolean;
 }
 
 async function writeCantiere(dir: string, gara: string, id: string, c: Case) {
@@ -130,6 +132,7 @@ async function writeCantiere(dir: string, gara: string, id: string, c: Case) {
     JSON.stringify({
       started: c.started,
       start_ms: c.started ? 21_000 : null,
+      ...((c.urlClosed ?? false) ? { url_public: false } : {}),
       last_line: c.started ? null : "sh: vite: not found",
       stories,
       checker:
@@ -173,7 +176,12 @@ export async function writeGara(
     usage: { started: true, orders: [1, 2] },
     infra: { started: true, orders: [1] },
     stopdns: { started: false, orders: [1] },
-    cherr: { started: true, orders: [1, 2, 3], checkerError: true },
+    cherr: {
+      started: true,
+      orders: [1, 2, 3],
+      checkerError: true,
+      urlClosed: true,
+    },
     silent: { started: true, orders: [1, 2], partial: 2 },
   };
   for (const [id, c] of Object.entries(cases)) {

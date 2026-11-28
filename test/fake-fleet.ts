@@ -287,6 +287,17 @@ export class FakeFleet implements Fleet {
     return { status: response.status, body: await response.text() };
   }
 
+  async opensWithoutToken(
+    name: string,
+    options: { timeoutMs: number },
+  ): Promise<boolean> {
+    const response = await fetch(this.urlOf(name), {
+      signal: AbortSignal.timeout(options.timeoutMs),
+    });
+    await response.body?.cancel();
+    return response.status !== 401;
+  }
+
   /** The URL without credentials, for checking what a visitor would see. */
   urlOf(name: string): string {
     return `http://127.0.0.1:${this.#sprite(name).server.port}`;
@@ -389,6 +400,10 @@ export function killable(
       fetchUrl: async (name, path, options) => {
         await gate({ op: "fetchUrl", name });
         return await fleet.fetchUrl(name, path, options);
+      },
+      opensWithoutToken: async (name, options) => {
+        await gate({ op: "opensWithoutToken", name });
+        return await fleet.opensWithoutToken(name, options);
       },
       access: async (name) => {
         await gate({ op: "access", name });

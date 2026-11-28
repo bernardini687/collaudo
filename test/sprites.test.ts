@@ -371,6 +371,40 @@ describe("the rest of the interface", () => {
     expect(sdk.calls).toContain("delete collaudo-w");
   });
 
+  test("a URL opens without a token unless the Sprite's login stands in front of it", async () => {
+    const replies: Record<string, () => Response> = {
+      "/": () => new Response("app"),
+    };
+    let reply = replies["/"] ?? (() => new Response());
+    const site = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => reply(),
+    });
+    try {
+      const f = spritesFleet({
+        token: "org/tok",
+        client: {
+          ...sdk.api,
+          getSprite: () => Promise.resolve({ url: site.url.href }),
+        },
+        home,
+      });
+      const opens = () =>
+        f.opensWithoutToken("collaudo-w", { timeoutMs: 2000 });
+      expect(await opens()).toBe(true);
+      reply = () =>
+        Response.redirect("https://sprites.dev/auth/sprite?return_url=x", 302);
+      expect(await opens()).toBe(false);
+      reply = () => new Response("no", { status: 401 });
+      expect(await opens()).toBe(false);
+      reply = () => Response.redirect(`${site.url.href}boards`, 302);
+      expect(await opens()).toBe(true);
+    } finally {
+      await site.stop(true);
+    }
+  });
+
   test("a call that hangs fails at its timeout instead of waiting forever", async () => {
     const hanging: SpritesApi = {
       ...sdk.api,

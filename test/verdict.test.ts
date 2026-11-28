@@ -189,6 +189,18 @@ describe("pages", () => {
     expect(page.text).toContain("review: boom");
   });
 
+  test("an app whose URL never opened to the public is an incident of the collaudo", async () => {
+    const g = await verdict(join(root, "fixture"));
+    const by = (id: string) =>
+      g.certificates.find((c) => c.template.name === id);
+    expect(by("cherr")?.cost.incidents).toContain(
+      "Collaudo: the app's URL did not open to the public",
+    );
+    expect(by("finished")?.cost.incidents).not.toContain(
+      "Collaudo: the app's URL did not open to the public",
+    );
+  });
+
   test("section II lists only the states present, with story names on hover", async () => {
     const page = await get("/gare/fixture/fixture-usage-a-1");
     expect(page.text).toContain("not attempted");
