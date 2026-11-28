@@ -240,18 +240,26 @@ describe("render and build", () => {
 });
 
 describe("the first gara's workflows", () => {
-  const files = ["implement", "implement-simplify-review"];
+  const files: [string, [string, string][]][] = [
+    ["implement", [["claude-sonnet-5-5", "medium"]]],
+    [
+      "implement-simplify-review",
+      [
+        ["claude-sonnet-5-5", "medium"],
+        ["claude-sonnet-5-5", "high"],
+        ["claude-opus-5-5", "medium"],
+      ],
+    ],
+  ];
 
-  test.each(files)("%s validates", async (name) => {
+  test.each(files)("%s validates", async (name, modelsAndEfforts) => {
     const text = await Bun.file(
       join(import.meta.dir, "..", "workflows", `${name}.yaml`),
     ).text();
     const workflow = parseWorkflow(text);
-    expect(
-      workflow.phases.every(
-        (p) => p.model === "claude-sonnet-5-5" && p.effort === "medium",
-      ),
-    ).toBe(true);
+    expect(workflow.phases.map((p) => [p.model, p.effort])).toEqual(
+      modelsAndEfforts,
+    );
   });
 
   test("B declares its timeouts, simplify and the guarded implement phase", async () => {
@@ -265,7 +273,7 @@ describe("the first gara's workflows", () => {
     ).text();
     const workflow = parseWorkflow(text);
     expect(workflow.phases.map((p) => p.timeout)).toEqual([
-      "45m",
+      "30m",
       "20m",
       "30m",
     ]);
