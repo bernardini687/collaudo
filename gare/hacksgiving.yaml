@@ -1,4 +1,4 @@
-name: hacksgiving-2026
+name: hacksgiving
 blueprint: kanban@kanban-v2
 templates:
   - name: bun-backend
