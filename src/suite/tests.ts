@@ -130,8 +130,6 @@ test(9, 1, "board titles are trimmed", async (app) => {
   await app.home();
   await app.create("board", "   Padded   ");
   await app.expectTitles("board", ["Padded"]);
-  const input = await app.startRename("board", 0);
-  same(await input.inputValue(), "Padded");
 });
 
 test(10, 1, "two boards may share a title", async (app) => {
@@ -226,6 +224,14 @@ test(17, 2, "a blank board rename keeps the old title", async (app) => {
   await app.expectTitles("board", ["Keeper"]);
   await app.rename("board", 0, "   ", "Enter");
   await app.expectTitles("board", ["Keeper"]);
+});
+
+test(9, 2, "a board is kept with its trimmed title", async (app) => {
+  await app.home();
+  await app.create("board", "   Padded   ");
+  await app.expectTitles("board", ["Padded"]);
+  const input = await app.startRename("board", 0);
+  same(await input.inputValue(), "Padded");
 });
 
 test(
