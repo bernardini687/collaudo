@@ -1,4 +1,4 @@
-name: tracer-7
+name: tracer-8
 blueprint: kanban@kanban-v2
 templates:
   - name: bun-backend
