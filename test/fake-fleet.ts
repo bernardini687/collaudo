@@ -94,15 +94,9 @@ export class FakeFleet implements Fleet {
     return Promise.resolve(this.#sprites.has(name));
   }
 
-  async create(name: string, labels: string[]): Promise<void> {
+  async create(name: string): Promise<void> {
     if (!name.startsWith(SPRITE_PREFIX)) {
       throw new Error(`the org token is limited to ${SPRITE_PREFIX}: ${name}`);
-    }
-    if (labels.includes(MAIN_SPRITE) && name !== MAIN_SPRITE) {
-      throw new Error(`${name} must not carry the ${MAIN_SPRITE} label`);
-    }
-    if (labels.length > 0 && name !== MAIN_SPRITE) {
-      throw new Error("restricted tokens cannot set labels");
     }
     if (this.#sprites.has(name)) throw new Error(`${name} already exists`);
     const home = join(this.#root, name);
@@ -332,9 +326,9 @@ export function killable(
   return {
     killed,
     fleet: {
-      create: async (name, labels) => {
+      create: async (name) => {
         await gate({ op: "create", name });
-        await fleet.create(name, labels);
+        await fleet.create(name);
       },
       exists: async (name) => {
         await gate({ op: "exists", name });

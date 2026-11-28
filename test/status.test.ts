@@ -49,7 +49,7 @@ async function seed(files: Record<string, string>) {
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "status-"));
   fleet = new FakeFleet(join(dir, "fleet"));
-  await fleet.create(MAIN_SPRITE, [MAIN_SPRITE]);
+  await fleet.create(MAIN_SPRITE);
 });
 afterEach(async () => {
   await fleet.destroyAll();
@@ -154,7 +154,7 @@ describe("collaudo status", () => {
 
   test("does not touch any worker", async () => {
     await seed({});
-    await fleet.create(WORKER(1), []);
+    await fleet.create(WORKER(1));
     await status(fleet, "gara-1");
     expect(fleet.names().toSorted()).toEqual([WORKER(1), MAIN_SPRITE]);
   });

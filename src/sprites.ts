@@ -10,7 +10,7 @@ import {
   type Fleet,
   shellQuote,
 } from "./fleet.ts";
-import { MAIN_SPRITE, SPRITE_PREFIX } from "./gara.ts";
+import { SPRITE_PREFIX } from "./gara.ts";
 import { run as runLocal } from "./repo.ts";
 
 /**
@@ -20,7 +20,7 @@ import { run as runLocal } from "./repo.ts";
 export interface SpritesApi {
   createSprite(
     name: string,
-    options: { labels?: string[]; waitForCapacity: boolean },
+    options: { waitForCapacity: boolean },
   ): Promise<unknown>;
   sprite(name: string): {
     execFile(
@@ -246,16 +246,10 @@ export function spritesFleet(options: SpritesFleetOptions): Fleet {
   const urls = new Map<string, string>();
 
   const fleet: Fleet = {
-    async create(name, labels) {
+    async create(name) {
       named(name);
-      if (labels.includes(MAIN_SPRITE) && name !== MAIN_SPRITE) {
-        throw new Error(`${name} must not carry the ${MAIN_SPRITE} label`);
-      }
       await limited(`creating ${name}`, CREATE_MS, () =>
-        client.createSprite(name, {
-          ...(labels.length > 0 && { labels }),
-          waitForCapacity: true,
-        }),
+        client.createSprite(name, { waitForCapacity: true }),
       );
     },
 

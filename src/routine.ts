@@ -124,7 +124,7 @@ async function provision(
   const { template, recordDir } = site;
   const { sprite } = site.cantiere;
 
-  await fleet.create(sprite, []);
+  await fleet.create(sprite);
   await call(fleet, sprite, "mkdir -p cantiere");
   if (template.scaffold !== "") {
     const scaffold = await fleet.exec(
@@ -194,7 +194,7 @@ async function restoreWorker(
   const { sprite } = site.cantiere;
   const { recordDir } = site;
   if (await fleet.exists(sprite)) await fleet.destroy(sprite);
-  await fleet.create(sprite, []);
+  await fleet.create(sprite);
   await fleet.push(sprite, join(recordDir, "repo.bundle"), "restore.bundle");
   await call(
     fleet,

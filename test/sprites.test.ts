@@ -95,9 +95,7 @@ function fakeSdk(home: string) {
   const known = new Set<string>();
   const api: SpritesApi = {
     createSprite(name, options) {
-      calls.push(
-        `create ${name} ${"labels" in options ? (options.labels ?? []).join(",") : "no labels field"}`,
-      );
+      calls.push(`create ${name} ${Object.keys(options).join(",")}`);
       known.add(name);
       return Promise.resolve({});
     },
@@ -139,7 +137,7 @@ describe("names", () => {
   test("refuses every operation on a Sprite outside the collaudo- prefix, without calling the SDK", async () => {
     const f = fleet();
     const attempts = [
-      f.create("other-sprite", []),
+      f.create("other-sprite"),
       f.exec("other-sprite", ["true"], { timeoutMs: 1000 }),
       f.push("other-sprite", dir, "x"),
       f.pull("other-sprite", "x", join(dir, "y")),
@@ -157,19 +155,14 @@ describe("names", () => {
     expect(sdk.calls).toEqual([]);
   });
 
-  test("a worker is created without a labels field, which a restricted org token is refused even when empty", async () => {
-    await fleet().create("collaudo-g-t-w-1", []);
-    expect(sdk.calls).toEqual(["create collaudo-g-t-w-1 no labels field"]);
-  });
-
-  test("only the main Sprite carries the collaudo-main label", async () => {
+  test("a Sprite is created without a labels field, which a restricted org token is refused even when empty", async () => {
     const f = fleet();
-    expect(
-      await failure(f.create("collaudo-g-t-w-1", ["collaudo-main"])),
-    ).toMatch(/collaudo-main/u);
-    await f.create("collaudo-main", ["collaudo-main"]);
-    expect(await f.exists("collaudo-main")).toBe(true);
-    expect(await f.exists("collaudo-g-t-w-1")).toBe(false);
+    await f.create("collaudo-main");
+    await f.create("collaudo-g-t-w-1");
+    expect(sdk.calls).toEqual([
+      "create collaudo-main waitForCapacity",
+      "create collaudo-g-t-w-1 waitForCapacity",
+    ]);
   });
 });
 

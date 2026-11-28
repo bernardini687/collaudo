@@ -32,15 +32,15 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "teardown-"));
   fleet = new FakeFleet(join(dir, "fleet"));
   backupDir = join(dir, "backup");
-  await fleet.create(MAIN_SPRITE, [MAIN_SPRITE]);
+  await fleet.create(MAIN_SPRITE);
   const local = join(dir, "seed");
   await mkdir(join(local, "cantieri"), { recursive: true });
   await writeFile(join(local, "gara.yaml"), CONFIG);
   await writeFile(join(local, "gara.json"), JSON.stringify(META));
   await writeFile(join(local, "cantieri", "repo.bundle"), "bundle");
   await fleet.push(MAIN_SPRITE, local, "gare/gara-1");
-  for (const worker of WORKERS) await fleet.create(worker, []);
-  await fleet.create("collaudo-other-gara-tmpl-b-1", []);
+  for (const worker of WORKERS) await fleet.create(worker);
+  await fleet.create("collaudo-other-gara-tmpl-b-1");
 });
 afterEach(async () => {
   await fleet.destroyAll();

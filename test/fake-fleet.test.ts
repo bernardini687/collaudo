@@ -20,20 +20,15 @@ async function rig(): Promise<FakeFleet> {
 }
 
 describe("the fake fleet", () => {
-  test("refuses names outside collaudo- and workers carrying the main label", async () => {
+  test("refuses names outside collaudo-", async () => {
     const f = await rig();
-    expect(String(await rejection(f.create("other-x", [])))).toMatch(
-      /collaudo-/u,
-    );
-    expect(
-      String(await rejection(f.create("collaudo-w", ["collaudo-main"]))),
-    ).toMatch(/label/u);
-    await f.create("collaudo-main", ["collaudo-main"]);
+    expect(String(await rejection(f.create("other-x")))).toMatch(/collaudo-/u);
+    await f.create("collaudo-main");
   });
 
   test("runs a command with a timeout in the Sprite's own home", async () => {
     const f = await rig();
-    await f.create("collaudo-w", []);
+    await f.create("collaudo-w");
     const ok = await f.exec("collaudo-w", ["bash", "-c", "pwd; echo $HOME"], {
       timeoutMs: 5000,
     });
@@ -45,7 +40,7 @@ describe("the fake fleet", () => {
 
   test("serves a Service behind a bearer token that can be made public", async () => {
     const f = await rig();
-    await f.create("collaudo-w", []);
+    await f.create("collaudo-w");
     await f.exec(
       "collaudo-w",
       [

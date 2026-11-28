@@ -134,7 +134,7 @@ export async function launch(options: LaunchOptions): Promise<{
     await chmod(bin, 0o755);
 
     if (!(await fleet.exists(MAIN_SPRITE))) {
-      await fleet.create(MAIN_SPRITE, [MAIN_SPRITE]);
+      await fleet.create(MAIN_SPRITE);
     }
     const running = await clearRoutines(fleet);
     if (running !== undefined) {

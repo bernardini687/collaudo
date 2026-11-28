@@ -278,7 +278,7 @@ work_orders: ${workOrders}
       PLAYWRIGHT_BROWSERS_PATH: BROWSERS,
     });
     fleets.push(fleet);
-    await fleet.create(MAIN_SPRITE, [MAIN_SPRITE]);
+    await fleet.create(MAIN_SPRITE);
     await fleet.push(MAIN_SPRITE, claudeTokenFile, "secrets/claude-token");
     const clock = virtualClock();
     const archiveDir = join(dir, "archive");

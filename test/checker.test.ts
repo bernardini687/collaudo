@@ -195,7 +195,7 @@ async function worker(sessions: FakeSession[]) {
     FAKE_CLAUDE_SCRIPT: scriptPath,
   });
   fleet = fake;
-  await fake.create(WORKER, []);
+  await fake.create(WORKER);
   const home = fake.home(WORKER);
   await write(home, {
     "cantiere/blueprint/spec.md": "the spec\n",

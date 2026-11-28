@@ -73,7 +73,7 @@ async function setup(session: FakeSession) {
     PATH: binDir,
     FAKE_CLAUDE_SCRIPT: scriptPath,
   });
-  await fleet.create(MAIN_SPRITE, [MAIN_SPRITE]);
+  await fleet.create(MAIN_SPRITE);
   const tokenFile = join(home, "claude-token");
   await writeFile(tokenFile, "closing-token\n");
   await fleet.push(MAIN_SPRITE, tokenFile, "secrets/claude-token", {

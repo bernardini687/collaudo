@@ -42,7 +42,7 @@ foreword: Hello
 
 /** A fleet that records what it is asked to register instead of running it. */
 class RecordingFleet extends FakeFleet {
-  readonly created: { name: string; labels: string[] }[] = [];
+  readonly created: string[] = [];
   readonly registered: {
     sprite: string;
     service: { name: string; args: string[]; port?: number | undefined };
@@ -79,9 +79,9 @@ class RecordingFleet extends FakeFleet {
     this.urlAuth.set(name, auth);
   }
 
-  override async create(name: string, labels: string[]): Promise<void> {
-    await super.create(name, labels);
-    this.created.push({ name, labels });
+  override async create(name: string): Promise<void> {
+    await super.create(name);
+    this.created.push(name);
   }
 
   /** Each Service registered is recorded, and stands up as a placeholder that runs until stopped. */
@@ -329,11 +329,9 @@ describe("the snapshot and the secrets", () => {
     }
   });
 
-  test("creates the main Sprite with its label, and no worker", async () => {
+  test("creates the main Sprite, and no worker", async () => {
     await launch(options);
-    expect(fleet.created).toEqual([
-      { name: MAIN_SPRITE, labels: [MAIN_SPRITE] },
-    ]);
+    expect(fleet.created).toEqual([MAIN_SPRITE]);
   });
 
   test("provisions scc and Chromium on the main Sprite, once the snapshot is installed", async () => {
@@ -391,7 +389,7 @@ describe("the snapshot and the secrets", () => {
   });
 
   test("reuses a main Sprite that already exists", async () => {
-    await fleet.create(MAIN_SPRITE, [MAIN_SPRITE]);
+    await fleet.create(MAIN_SPRITE);
     await launch(options);
     expect(fleet.created).toHaveLength(1);
   });
@@ -411,7 +409,7 @@ describe("the backup of earlier gare", () => {
   });
 
   test("leaves a gara already on the main Sprite as it is", async () => {
-    await fleet.create(MAIN_SPRITE, [MAIN_SPRITE]);
+    await fleet.create(MAIN_SPRITE);
     await write(join(main(), "gare"), "gara-0/gara.yaml", "live\n");
     await backUp("gara-0", "stale\n");
     await launch(options);
