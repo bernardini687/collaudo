@@ -18,7 +18,7 @@ import {
   type RunnerOptions,
   runDispatch,
 } from "../src/runner.ts";
-import { buildRunner } from "../src/runner-build.ts";
+import { buildRunner } from "../src/worker-scripts.ts";
 import {
   type FakeSession,
   init,

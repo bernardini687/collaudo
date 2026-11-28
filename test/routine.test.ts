@@ -16,7 +16,7 @@ const rig = useRig();
 
 describe("a local gara of one cantiere and one work order", () => {
   test("carries the cantiere through its phases into the archive", async () => {
-    const { run, archiveDir, dir } = await rig.setup(SCAFFOLD);
+    const { run, archiveDir, dir, fleet } = await rig.setup(SCAFFOLD);
     await run();
 
     const cantiere = join(archiveDir, "cantieri", "gara-1-tmpl-b-1");
@@ -51,6 +51,11 @@ describe("a local gara of one cantiere and one work order", () => {
     const provisioning = await readJson(join(cantiere, "provisioning.json"));
     expect(provisioning).toMatchObject({ template_commit: "abc123" });
     expect(JSON.stringify(provisioning)).toContain("git version");
+    expect(provisioning).toHaveProperty("toolchain.chromium");
+    expect(fleet.browserInstalls).toEqual([SPRITE]);
+    expect(
+      await sh(join(fleet.home(SPRITE), "collaudo", "node_modules"), "ls"),
+    ).toBe("playwright\nplaywright-core");
 
     expect(await readJson(join(archiveDir, "state.json"))).toEqual({
       dispatched: null,

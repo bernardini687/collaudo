@@ -29,6 +29,7 @@ import {
   RUNNER_IDENTITY,
   timeoutMs,
 } from "./runner.ts";
+import { installBrowser } from "./browser.ts";
 import { MAX_WAIT_MS, Pacer, probe, readingOf } from "./pacing.ts";
 import { BASELINE_MESSAGE } from "./checker/size.ts";
 import { type Clock, collaudo } from "./collaudo.ts";
@@ -56,6 +57,10 @@ export interface RoutineOptions {
   fleet: Fleet;
   /** The runner, built by `collaudo build-runner`. */
   runnerFile: string;
+  /** The hidden suite, bundled by `buildSuite`. */
+  suiteFile: string;
+  /** Holds the `playwright` the suite was built against, and its `playwright-core`. */
+  nodeModulesDir: string;
   claudeTokenFile: string;
   /** Reads a template's default-branch head; undefined when it can't be told. */
   templateHead?: (template: Template) => Promise<string | undefined>;
@@ -97,7 +102,7 @@ async function githubHead(template: Template): Promise<string | undefined> {
   }
 }
 
-const TOOLS = ["bun", "node", "npm", "python3", "git", "claude"];
+const TOOLS = ["bun", "node", "npm", "python3", "git", "claude", "chromium"];
 
 /** The cantiere's repo ends up a local git repo with no remote, holding the baseline commit. */
 const MAKE_LOCAL_REPO =
@@ -145,6 +150,7 @@ async function provision(
     sprite,
     `cd cantiere && git add -A && git ${RUNNER_IDENTITY.join(" ")} commit -q --allow-empty --no-verify -m "${BASELINE_MESSAGE}"`,
   );
+  await installBrowser(fleet, sprite, options.nodeModulesDir);
 
   const versions = await call(
     fleet,
@@ -183,8 +189,8 @@ async function installTools(
 
 /**
  * Replaces a worker with a fresh Sprite of the same name, holding what the archive holds: the
- * repo from the last bundle, with no remote, and the records so far. Dependencies are not
- * reinstalled.
+ * repo from the last bundle, with no remote, and the records so far, and the same Chromium. The
+ * repo's dependencies are not reinstalled.
  */
 async function restoreWorker(
   options: RoutineOptions,
@@ -209,6 +215,7 @@ async function restoreWorker(
       await fleet.push(sprite, join(recordDir, local), remote);
     }
   }
+  await installBrowser(fleet, sprite, options.nodeModulesDir);
   await installTools(options, site);
 }
 
@@ -674,6 +681,7 @@ async function judge(course: Course, site: Site): Promise<void> {
         port: options.appPort ?? 8080,
         startPollMs: options.startPollMs ?? 1000,
         gate: pacer,
+        suiteFile: options.suiteFile,
       });
       return;
     } catch (error) {

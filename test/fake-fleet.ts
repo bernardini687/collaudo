@@ -35,6 +35,12 @@ export class FakeFleet implements Fleet {
     { when: (cmd: string[]) => boolean; times: number }
   >();
 
+  /**
+   * Browser installs reach the internet, so they are recorded and not run: the Sprites use the
+   * host's browsers, from the PLAYWRIGHT_BROWSERS_PATH the fleet is given.
+   */
+  readonly browserInstalls: string[] = [];
+
   /** What a call to a wedged Sprite costs in time: its whole timeout. Tests point it at their clock. */
   hang: (ms: number) => Promise<void> = () => Promise.resolve();
 
@@ -152,6 +158,10 @@ export class FakeFleet implements Fleet {
       return { code: -1, stdout: "", stderr: "wedged", timedOut: true };
     }
     sprite.lastWarmingAt = new Date();
+    if (cmd.join(" ").includes("install --with-deps chromium")) {
+      this.browserInstalls.push(name);
+      return { code: 0, stdout: "", stderr: "", timedOut: false };
+    }
     const proc = Bun.spawn(cmd, {
       cwd: sprite.home,
       env: this.#envWith({ HOME: sprite.home }),

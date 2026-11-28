@@ -2,7 +2,7 @@
 import { buildBundle } from "./build.ts";
 import { GARA_USAGE, garaCommand } from "./gara-cli.ts";
 import { renderWorkflow } from "./render.ts";
-import { buildRunner } from "./runner-build.ts";
+import { buildRunner } from "./worker-scripts.ts";
 import { servePages } from "./serve.ts";
 import { codeload } from "./source.ts";
 import { suiteCommand, SUITE_USAGE } from "./suite/cli.ts";

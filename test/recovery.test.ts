@@ -29,6 +29,7 @@ describe("a wedged worker", () => {
       "simplify:ok",
     ]);
     expect(await phaseSessions(scriptPath)).toBe(2);
+    expect(fleet.browserInstalls).toEqual([SPRITE, SPRITE]);
 
     const repo = join(fleet.home(SPRITE), "cantiere");
     expect(await sh(repo, "git", "remote")).toBe("");

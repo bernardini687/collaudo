@@ -13,7 +13,7 @@ import {
 } from "./gara.ts";
 import { writeJson } from "./json-file.ts";
 import { checkout, git, inspectRepo } from "./repo.ts";
-import { buildRunner } from "./runner-build.ts";
+import { buildRunner, buildSuite } from "./worker-scripts.ts";
 import { listWorkOrders } from "./routine.ts";
 import { clearRoutines, routineServiceOf } from "./routine-service.ts";
 import type { SkillSource } from "./source.ts";
@@ -43,9 +43,8 @@ const INSTALL_MS = 300_000;
 const SCC_URL =
   "https://github.com/boyter/scc/releases/download/v4.1.0/scc_Linux_x86_64.tar.gz";
 
-/** The size count and the hidden suite run on the main Sprite: it needs `scc` and Chromium. */
-const provisionTools = (snapshot: string) =>
-  `mkdir -p bin && (command -v scc >/dev/null || curl -fsSL ${SCC_URL} | tar -xz -C bin scc) && cd ${snapshot} && bunx playwright install --with-deps chromium`;
+/** The size count runs on the main Sprite: it needs `scc`. */
+const PROVISION_SCC = `mkdir -p bin && (command -v scc >/dev/null || curl -fsSL ${SCC_URL} | tar -xz -C bin scc)`;
 
 /** Like `Promise.all`, but waits for every operation, so a rollback never races one still running. */
 async function settled(operations: Promise<unknown>[]): Promise<void> {
@@ -125,6 +124,7 @@ export async function launch(options: LaunchOptions): Promise<{
       code,
     );
     await buildRunner(join(code, "runner.js"));
+    await buildSuite(join(code, "suite.js"));
     const snapshot = `snapshots/${commit}`;
     const bin = join(stage, "collaudo");
     await writeFile(
@@ -164,9 +164,7 @@ export async function launch(options: LaunchOptions): Promise<{
           MAIN_SPRITE,
           `cd ${snapshot} && bun install --frozen-lockfile --production`,
           INSTALL_MS,
-        ).then(() =>
-          call(fleet, MAIN_SPRITE, provisionTools(snapshot), INSTALL_MS),
-        ),
+        ).then(() => call(fleet, MAIN_SPRITE, PROVISION_SCC, INSTALL_MS)),
         call(fleet, MAIN_SPRITE, "mkdir -p secrets && chmod 700 secrets").then(
           () =>
             settled(

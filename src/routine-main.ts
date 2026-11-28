@@ -45,6 +45,8 @@ export async function routineCommand(name: string): Promise<void> {
       archiveDir,
       fleet: spritesFleet({ token }),
       runnerFile: join(SNAPSHOT_ROOT, "runner.js"),
+      suiteFile: join(SNAPSHOT_ROOT, "suite.js"),
+      nodeModulesDir: join(SNAPSHOT_ROOT, "node_modules"),
       claudeTokenFile: join(secrets, "claude-token"),
       email: {
         mailer: gatewayMailer({ inbox: INBOX }),

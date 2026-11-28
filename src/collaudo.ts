@@ -1,7 +1,7 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { WORKER_MODULES } from "./browser.ts";
 import { runChecker } from "./checker/index.ts";
 import { call, CLAUDE_TOKEN, type Fleet } from "./fleet.ts";
-import { MAIN_SPRITE } from "./gara.ts";
 import { writeJson } from "./json-file.ts";
 import type { Gate } from "./pacing.ts";
 import { foldGrid, type TestResult } from "./suite/fold.ts";
@@ -23,22 +23,30 @@ export interface CollaudoOptions {
   port: number;
   startPollMs: number;
   gate: Gate;
+  /** The hidden suite, bundled by `buildSuite`. */
+  suiteFile: string;
 }
 
-/** Runs the hidden suite on the main Sprite; the URL and flags follow it. */
-const SUITE_COMMAND = ["collaudo", "suite"];
+/** Beside the worker's Playwright, so the bundle resolves it; it is there only while it runs. */
+const SUITE_FILE = `${dirname(WORKER_MODULES)}/suite.js`;
+const SUITE_OUT = "out/suite-results.json";
 const SUITE_MS = 30 * 60_000;
 const START_BUDGET_MS = 60_000;
 const ANSWER_MS = 5000;
+const REACH_TRIES = 3;
+const REACH_MS = 15_000;
 
-async function answers(fleet: Fleet, sprite: string): Promise<boolean> {
+/** Why `/` didn't answer through the Sprite's URL, or null when it did. */
+async function homeProblem(
+  fleet: Fleet,
+  sprite: string,
+  timeoutMs: number,
+): Promise<string | null> {
   try {
-    const { status } = await fleet.fetchUrl(sprite, "/", {
-      timeoutMs: ANSWER_MS,
-    });
-    return status >= 200 && status < 400;
-  } catch {
-    return false;
+    const { status } = await fleet.fetchUrl(sprite, "/", { timeoutMs });
+    return status >= 200 && status < 400 ? null : `/ answered ${status}`;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
   }
 }
 
@@ -80,7 +88,9 @@ async function startApp(options: CollaudoOptions): Promise<number | null> {
   });
   const began = clock.now();
   for (;;) {
-    if (await answers(fleet, sprite)) return clock.now() - began;
+    if ((await homeProblem(fleet, sprite, ANSWER_MS)) === null) {
+      return clock.now() - began;
+    }
     if (clock.now() - began >= START_BUDGET_MS) return null;
     await clock.sleep(options.startPollMs);
   }
@@ -101,22 +111,24 @@ const isTestResult = (v: unknown): v is TestResult =>
   typeof v["story"] === "number" &&
   typeof v["passed"] === "boolean";
 
-async function runSuiteOnMain(options: CollaudoOptions): Promise<TestResult[]> {
+/**
+ * Runs the hidden suite on the worker, against the app on its own port: the Sprites proxy stalls
+ * some requests for seconds, which would fail tests at random (docs/adr/0002-the-hidden-suite-runs-on-the-worker.md).
+ */
+async function runSuiteOnWorker(
+  options: CollaudoOptions,
+): Promise<TestResult[]> {
   const { fleet, sprite } = options;
-  const { url, token } = await fleet.access(sprite);
-  const out = `out/suite-${sprite}.json`;
-  const run = await fleet.exec(
-    MAIN_SPRITE,
-    [...SUITE_COMMAND, url, "--token", token, "--out", out],
-    { timeoutMs: SUITE_MS },
+  await fleet.push(sprite, options.suiteFile, SUITE_FILE);
+  await call(
+    fleet,
+    sprite,
+    `bun ${SUITE_FILE} http://localhost:${options.port} --out ${SUITE_OUT}`,
+    SUITE_MS,
   );
-  if (run.timedOut || run.code !== 0) {
-    throw new Error(
-      `the hidden suite failed against ${sprite}: ${run.timedOut ? "timed out" : run.stderr}`,
-    );
-  }
   const local = join(options.recordDir, "suite-results.json");
-  await fleet.pull(MAIN_SPRITE, out, local);
+  await fleet.pull(sprite, SUITE_OUT, local);
+  await call(fleet, sprite, `rm -f ${SUITE_FILE} ${SUITE_OUT}`);
   const parsed: unknown = await Bun.file(local).json();
   if (
     !Array.isArray(parsed) ||
@@ -128,6 +140,28 @@ async function runSuiteOnMain(options: CollaudoOptions): Promise<TestResult[]> {
 }
 
 /**
+ * Story 2 from another machine: the app answers under the Sprite's own name, the way a deployed
+ * app does. A stall of the proxy costs a try, not the story.
+ */
+async function reachability(options: CollaudoOptions): Promise<TestResult> {
+  const { fleet, sprite, clock } = options;
+  const began = clock.now();
+  let problem: string | null = null;
+  for (let tries = 0; tries < REACH_TRIES; tries++) {
+    problem = await homeProblem(fleet, sprite, REACH_MS);
+    if (problem === null) break;
+  }
+  return {
+    story: 2,
+    workOrder: 1,
+    name: "the app answers from another machine under the host's own name",
+    passed: problem === null,
+    durationMs: clock.now() - began,
+    ...(problem === null ? {} : { error: problem }),
+  };
+}
+
+/**
  * A cantiere's collaudo: start its app, judge it with the hidden suite, apply the shared checker,
  * take the Claude token off the worker, open its URL, then record the result.
  */
@@ -135,7 +169,9 @@ export async function collaudo(options: CollaudoOptions): Promise<void> {
   const { fleet, sprite } = options;
   const startMs = await startApp(options);
   const started = startMs !== null;
-  const results = started ? await runSuiteOnMain(options) : [];
+  const results = started
+    ? [...(await runSuiteOnWorker(options)), await reachability(options)]
+    : [];
   const stories = foldGrid(TESTS, results, {
     started,
     attemptedWorkOrders: options.attemptedWorkOrders,

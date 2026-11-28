@@ -57,7 +57,7 @@ class RecordingFleet extends FakeFleet {
     options: ExecOptions,
   ): Promise<ExecResult> {
     const script = cmd.join(" ");
-    if (script.includes("playwright install")) {
+    if (script.includes("releases/download")) {
       this.installs.push(script);
       return Promise.resolve({
         code: 0,
@@ -334,12 +334,11 @@ describe("the snapshot and the secrets", () => {
     expect(fleet.created).toEqual([MAIN_SPRITE]);
   });
 
-  test("provisions scc and Chromium on the main Sprite, once the snapshot is installed", async () => {
+  test("provisions scc on the main Sprite, once the snapshot is installed", async () => {
     await launch(options);
     const [install] = fleet.installs;
     expect(fleet.installs).toHaveLength(1);
     expect(install).toContain("scc");
-    expect(install).toContain("playwright install --with-deps chromium");
   });
 
   test("starts the routine as a Service on this gara's archive, and serves the pages", async () => {

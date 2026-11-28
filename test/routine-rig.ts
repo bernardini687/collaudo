@@ -13,7 +13,7 @@ import { buildBundle } from "../src/build.ts";
 import { MAIN_SPRITE, parseGara } from "../src/gara.ts";
 import { parseState } from "../src/routine-state.ts";
 import { parsePhaseRecords } from "../src/runner.ts";
-import { buildRunner } from "../src/runner-build.ts";
+import { buildRunner, buildSuite } from "../src/worker-scripts.ts";
 import {
   listWorkOrders,
   runGara,
@@ -158,7 +158,7 @@ export interface CollaudoRecord {
   started: boolean;
   start_ms: number | null;
   last_line: string | null;
-  results: { story: number; passed: boolean }[];
+  results: { story: number; name: string; passed: boolean; error?: string }[];
   stories: { story: number; state: string; result: string | null }[];
 }
 
@@ -184,11 +184,12 @@ export const record = async (
 export function useRig() {
   const fleets: FakeFleet[] = [];
   const dirs: string[] = [];
-  /** The bundles and runner never change between tests, so they are built once. */
+  /** The bundles, the runner and the suite never change between tests, so they are built once. */
   let built = {
     dir: "",
     bundles: {} as Record<string, string>,
     runnerFile: "",
+    suiteFile: "",
   };
 
   beforeAll(async () => {
@@ -206,7 +207,9 @@ export function useRig() {
     }
     const runnerFile = join(builtDir, "runner.js");
     await buildRunner(runnerFile);
-    built = { dir: builtDir, bundles, runnerFile };
+    const suiteFile = join(builtDir, "suite.js");
+    await buildSuite(suiteFile);
+    built = { dir: builtDir, bundles, runnerFile, suiteFile };
   });
 
   afterAll(async () => {
@@ -269,7 +272,7 @@ work_orders: ${workOrders}
         `wo ${n}\n`,
       );
     }
-    const { bundles, runnerFile } = built;
+    const { bundles, runnerFile, suiteFile } = built;
     const claudeTokenFile = join(dir, "claude-token");
     await writeFile(claudeTokenFile, "secret-token\n");
     const { binDir, scriptPath } = await installFakeClaude(dir, {
@@ -328,6 +331,8 @@ work_orders: ${workOrders}
         archiveDir,
         fleet,
         runnerFile,
+        suiteFile,
+        nodeModulesDir: join(REPO, "node_modules"),
         claudeTokenFile,
         templateHead: () => Promise.resolve("abc123"),
         pollMs: 20,

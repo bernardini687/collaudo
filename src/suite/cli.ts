@@ -24,3 +24,12 @@ export async function suiteCommand(args: string[]): Promise<void> {
     console.log(`story ${story}: ${state}`);
   }
 }
+
+if (import.meta.main) {
+  try {
+    await suiteCommand(process.argv.slice(2));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+}
