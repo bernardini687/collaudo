@@ -58,8 +58,8 @@ if [ -n "$(listening)" ]; then echo "port ${port} is still taken: $(listening)" 
 
 /**
  * Starts `./serve` of a fresh clone and polls `/`; returns the time to answer, or null. A server the
- * phases left running is killed first, so it cannot answer for the clone. The app runs in
- * production mode, since Bun's dev server refuses the Sprite's hostname and that is no mark of quality.
+ * phases left running is killed first, so it cannot answer for the clone. The Sprite hosts it as a
+ * deployed app, which for Node means NODE_ENV=production (docs/adr/0001-the-host-runs-apps-as-deployed.md).
  */
 async function startApp(options: CollaudoOptions): Promise<number | null> {
   const { fleet, sprite, clock } = options;

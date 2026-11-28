@@ -5,6 +5,7 @@
 **Blocked by:** None (can start immediately).
 
 - [ ] In a fresh checkout of the committed repo, `./serve` installs and builds whatever it needs, stays in the foreground, needs no environment variables, and serves the app on port 8080 on all interfaces.
+- [ ] The app answers from another machine under the host's own name, the way a deployed app does.
 - [ ] `/` answers within 60 seconds of `./serve` starting, install and build included.
 - [ ] A new browser profile shows no boards on `/`.
 - [ ] Typing a title into `new-board-title` and pressing Enter adds a `board` whose `board-title` is the trimmed title, at the end of the list.

@@ -20,7 +20,7 @@ A small browser app for kanban boards:
 ### Starting the app
 
 1. As someone running the app, I want `./serve` in a fresh checkout to install whatever it needs and serve the app, so that I can start it without knowing how it is built.
-2. As someone running the app, I want it served on port 8080 on all interfaces, so that I can reach it from another machine.
+2. As someone running the app, I want it served on port 8080 on all interfaces and under the host's own name, so that I can reach it from another machine the way I would a deployed app.
 3. As someone running the app, I want `./serve` to stay in the foreground and need no environment variables, so that starting it is one command with nothing to configure.
 4. As someone running the app, I want the app to answer within 60 seconds of running `./serve`, install and build included, so that I can tell quickly whether it started.
 
@@ -82,6 +82,7 @@ The app will be checked by automated browser tests that rely only on the routes,
 - A fresh checkout of the repo has an executable `./serve` at its root.
 - Running it installs and builds whatever the app needs, then serves the app on port 8080, listening on all interfaces.
 - It stays in the foreground and needs no environment variables.
+- It is reached from other machines under the host's own name, the way a deployed app is.
 - `/` must answer within 60 seconds of `./serve` starting. That budget includes any install or build.
 - Only committed files count. Leftovers in a working copy don't.
 
