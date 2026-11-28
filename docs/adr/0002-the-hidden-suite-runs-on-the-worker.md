@@ -11,3 +11,4 @@ The hidden suite used to drive its browser from the main Sprite through each wor
 
 - Every worker is provisioned with Chromium, the build the suite's Playwright pins, with `chromium` on the PATH, so every impresa can use a browser while it builds. That browser is part of the shared toolchain and is recorded with it.
 - The browser tests see `localhost`, not the host's own name, so an app that refuses foreign host names is caught only by what goes through the URL.
+- The start time is measured on the worker as well, from the moment `./serve` begins until `/` first answers on localhost, so it includes install and build and none of the proxy. Story 4 is that measurement, not a browser test.

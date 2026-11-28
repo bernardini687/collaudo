@@ -88,6 +88,7 @@ code,.mono { font-family:var(--mono); font-size:12px; }
 .cert .note.did_not_start { border-color:var(--dns); background:#f7eff9; }
 .gauge { position:relative; height:8px; width:260px; background:#efe9da; border-radius:4px; flex:none; }
 .gauge i { position:absolute; left:0; top:0; bottom:0; border-radius:4px; background:var(--ink2); }
+.gauge b { position:absolute; top:-2px; bottom:-2px; width:1px; background:#c9bfa6; }
 .gauge.dns i { background:repeating-linear-gradient(45deg,var(--dns) 0 3px,transparent 3px 7px); opacity:.6; width:100%; }
 .stories { display:flex; gap:12px; flex-wrap:wrap; }
 .stories .g > div { display:flex; gap:3px; height:var(--line); align-items:center; }
@@ -196,12 +197,34 @@ const stateClass = (state: string): string => `s-${state.replaceAll(" ", "-")}`;
 const section = (numeral: string, title: string, body: string): string =>
   `<div class="sec"><h3><span class="rn">${numeral}</span>${title}</h3><div class="kv">${body}</div></div>`;
 
+const GAUGE_FLOOR_MS = 100;
+const START_BUDGET_MS = 60_000;
+
+/**
+ * Where a start time falls on the gauge, in percent. The scale is logarithmic from 0.1 s to the
+ * 60 s allowed: most apps answer in a second or two, which a linear scale would leave empty.
+ */
+export function gaugePercent(ms: number): number {
+  const decades = Math.log10(START_BUDGET_MS / GAUGE_FLOOR_MS);
+  const at =
+    Math.log10(Math.max(ms, GAUGE_FLOOR_MS) / GAUGE_FLOOR_MS) / decades;
+  return Math.max(2, Math.min(100, at * 100));
+}
+
+const GAUGE_TICKS = [1000, 10_000]
+  .map((ms) => `<b style="left:${gaugePercent(ms).toFixed(2)}%"></b>`)
+  .join("");
+
+/** A start time in seconds: one decimal under 10 s, so a fast start doesn't read as 0 s. */
+const startSeconds = (ms: number): string =>
+  `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`;
+
 function startSection(c: Certificate): string {
   const { start } = c;
   const ms = Number(start.ms);
-  const seconds = (ms / 1000).toFixed(0);
+  const seconds = startSeconds(ms);
   const body = start.started
-    ? `<div class="gauge" title="answered after ${seconds}s of the 60s allowed"><i style="width:${Math.min(100, (ms / 60_000) * 100)}%"></i></div><span>${seconds}s <span class="muted">of 60s</span></span>`
+    ? `<div class="gauge" title="answered after ${seconds} of the 60s allowed; ticks at 1s and 10s"><i style="width:${gaugePercent(ms).toFixed(2)}%"></i>${GAUGE_TICKS}</div><span>${seconds} <span class="muted">of 60s</span></span>`
     : `<div class="gauge dns"><i></i></div><span class="mono" style="color:var(--dns)">${start.lastLine === null ? "no output" : esc(start.lastLine)}</span>`;
   return section(
     "I",

@@ -1,12 +1,12 @@
 import { dirname, join } from "node:path";
 import { WORKER_MODULES } from "./browser.ts";
 import { runChecker } from "./checker/index.ts";
-import { call, CLAUDE_TOKEN, type Fleet } from "./fleet.ts";
+import { call, CLAUDE_TOKEN, type Fleet, readText } from "./fleet.ts";
 import { writeJson } from "./json-file.ts";
 import type { Gate } from "./pacing.ts";
 import { foldGrid, type TestResult } from "./suite/fold.ts";
 import { isObj } from "./workflow.ts";
-import { TESTS } from "./suite/tests.ts";
+import { CHECKS, OUTSIDE_CHECKS } from "./suite/tests.ts";
 
 export interface Clock {
   now(): number;
@@ -32,7 +32,8 @@ const SUITE_FILE = `${dirname(WORKER_MODULES)}/suite.js`;
 const SUITE_OUT = "out/suite-results.json";
 const SUITE_MS = 30 * 60_000;
 const START_BUDGET_MS = 60_000;
-const ANSWER_MS = 5000;
+/** Covers registering the Service; the watcher's own verdict normally comes first. */
+const START_SLACK_MS = 15_000;
 const REACH_TRIES = 3;
 const REACH_MS = 15_000;
 
@@ -64,34 +65,62 @@ for _ in $(seq 50); do [ -z "$(listening)" ] && break; sleep 0.1; done
 if [ -n "$(listening)" ]; then echo "port ${port} is still taken: $(listening)" >&2; exit 1; fi
 `;
 
+const WATCHER = "collaudo/watch-start.js";
+const ANSWERED = "out/serve.answered";
+
 /**
- * Starts `./serve` of a fresh clone and polls `/`; returns the time to answer, or null. A server the
- * phases left running is killed first, so it cannot answer for the clone. The Sprite hosts it as a
- * deployed app, which for Node means NODE_ENV=production (docs/adr/0001-the-host-runs-apps-as-deployed.md).
+ * Started beside `./serve`, it polls `/` on the worker's own port and clock, and writes how long
+ * `/` took to answer, or `timeout`. Neither the Sprites proxy nor the routine's polling is in the
+ * number.
+ */
+const WATCHER_SOURCE = `const [port, budget, out] = process.argv.slice(2);
+const began = Date.now();
+for (;;) {
+  try {
+    const response = await fetch(\`http://localhost:\${port}/\`, { signal: AbortSignal.timeout(1000) });
+    if (response.status >= 200 && response.status < 400) {
+      await Bun.write(out, String(Date.now() - began));
+      break;
+    }
+  } catch {}
+  if (Date.now() - began >= Number(budget)) {
+    await Bun.write(out, "timeout");
+    break;
+  }
+  await Bun.sleep(50);
+}`;
+
+/**
+ * Starts `./serve` of a fresh clone and returns how long `/` took to answer, install and build
+ * included, or null. A server the phases left running is killed first, so it cannot answer for the
+ * clone. The Sprite hosts it as a deployed app, which for Node means NODE_ENV=production
+ * (docs/adr/0001-the-host-runs-apps-as-deployed.md).
  */
 async function startApp(options: CollaudoOptions): Promise<number | null> {
-  const { fleet, sprite, clock } = options;
+  const { fleet, sprite, clock, port } = options;
   await fleet.removeService(sprite, "app");
   await call(
     fleet,
     sprite,
-    `${freePort(options.port)}rm -rf collaudo-app out/serve.log && mkdir -p out && git clone -q cantiere collaudo-app`,
+    `${freePort(port)}rm -rf collaudo-app out/serve.log ${ANSWERED} && mkdir -p out && git clone -q cantiere collaudo-app && cat > ${WATCHER} <<'EOF'
+${WATCHER_SOURCE}
+EOF`,
   );
   await fleet.registerService(sprite, {
     name: "app",
     cmd: "bash",
     args: [
       "-c",
-      "cd collaudo-app && NODE_ENV=production exec ./serve > ../out/serve.log 2>&1 < /dev/null",
+      `bun ${WATCHER} ${port} ${START_BUDGET_MS} ${ANSWERED} < /dev/null & cd collaudo-app && NODE_ENV=production exec ./serve > ../out/serve.log 2>&1 < /dev/null`,
     ],
-    port: options.port,
+    port,
   });
   const began = clock.now();
   for (;;) {
-    if ((await homeProblem(fleet, sprite, ANSWER_MS)) === null) {
-      return clock.now() - began;
-    }
-    if (clock.now() - began >= START_BUDGET_MS) return null;
+    const answered = (await readText(fleet, sprite, ANSWERED))?.trim() ?? "";
+    if (answered === "timeout") return null;
+    if (answered !== "") return Number(answered);
+    if (clock.now() - began >= START_BUDGET_MS + START_SLACK_MS) return null;
     await clock.sleep(options.startPollMs);
   }
 }
@@ -152,9 +181,7 @@ async function reachability(options: CollaudoOptions): Promise<TestResult> {
     if (problem === null) break;
   }
   return {
-    story: 2,
-    workOrder: 1,
-    name: "the app answers from another machine under the host's own name",
+    ...OUTSIDE_CHECKS.reach,
     passed: problem === null,
     durationMs: clock.now() - began,
     ...(problem === null ? {} : { error: problem }),
@@ -170,9 +197,13 @@ export async function collaudo(options: CollaudoOptions): Promise<void> {
   const startMs = await startApp(options);
   const started = startMs !== null;
   const results = started
-    ? [...(await runSuiteOnWorker(options)), await reachability(options)]
+    ? [
+        ...(await runSuiteOnWorker(options)),
+        await reachability(options),
+        { ...OUTSIDE_CHECKS.start, passed: true, durationMs: startMs },
+      ]
     : [];
-  const stories = foldGrid(TESTS, results, {
+  const stories = foldGrid(CHECKS, results, {
     started,
     attemptedWorkOrders: options.attemptedWorkOrders,
   });

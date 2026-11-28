@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { OUTSIDE_CHECKS } from "../src/suite/tests.ts";
 import type { FakeFleet } from "./fake-fleet.ts";
+import { init, rateLimit, result } from "./harness.ts";
 import {
   type CollaudoRecord,
   SCAFFOLD,
@@ -11,7 +14,10 @@ import {
 
 const rig = useRig();
 
-const REACH = "the app answers from another machine under the host's own name";
+const REACH = OUTSIDE_CHECKS.reach.name;
+const REFERENCE = join(import.meta.dir, "..", "reference");
+const SLOW_SERVE =
+  '#!/bin/sh\nsleep 2\ncd "$(dirname "$0")" && exec bun server.ts\n';
 
 const reach = (collaudo: CollaudoRecord) =>
   collaudo.results.find((r) => r.name === REACH);
@@ -48,6 +54,9 @@ describe("the collaudo of a finished cantiere", () => {
     expect(collaudo.stories).toHaveLength(40);
     expect(collaudo.stories.filter((s) => s.state !== "accepted")).toEqual([]);
     expect(collaudo.results.length).toBeGreaterThanOrEqual(40);
+    expect(
+      collaudo.results.find((r) => r.name === OUTSIDE_CHECKS.start.name),
+    ).toMatchObject({ story: 4, passed: true });
     expect(reach(collaudo)).toMatchObject({ story: 2, passed: true });
 
     const home = fleet.home(SPRITE);
@@ -101,5 +110,28 @@ describe("the collaudo of a finished cantiere", () => {
       "some tests fail",
     );
     expect(collaudo.stories.find((s) => s.story === 1)?.state).toBe("accepted");
+  }, 180_000);
+
+  test("times ./serve from its own start on the worker, so the wait before the app answers counts", async () => {
+    const events = [
+      init(["implement"], "m"),
+      rateLimit(0.1, 0.1),
+      result("done"),
+    ];
+    const { run, archiveDir } = await rig.setup(SCAFFOLD, {
+      app: "reference",
+      sessions: [
+        { layDown: REFERENCE, events },
+        {
+          edits: [{ path: "serve", content: SLOW_SERVE, executable: true }],
+          events,
+        },
+      ],
+    });
+    await run();
+    const collaudo = await record(archiveDir);
+    expect(collaudo.started).toBe(true);
+    expect(collaudo.start_ms).toBeGreaterThanOrEqual(2000);
+    expect(collaudo.start_ms).toBeLessThan(15_000);
   }, 180_000);
 });

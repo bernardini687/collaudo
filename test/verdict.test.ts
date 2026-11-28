@@ -2,8 +2,9 @@ import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gaugePercent } from "../src/pages.ts";
 import { pagesHandler } from "../src/serve.ts";
-import { TESTS } from "../src/suite/tests.ts";
+import { CHECKS } from "../src/suite/tests.ts";
 import { sealGeometry, STORY_COUNT, verdict } from "../src/verdict.ts";
 import { isObj } from "../src/workflow.ts";
 import { CASES, writeGara } from "./archive-fixture.ts";
@@ -53,7 +54,7 @@ describe("verdict", () => {
     expect(by["silent"]?.note).toContain("cause not recorded");
 
     const all = new Set(
-      TESTS.filter((t) => t.workOrder <= 3).map((t) => t.story),
+      CHECKS.filter((t) => t.workOrder <= 3).map((t) => t.story),
     ).size;
     expect(passed("finished")).toBe(all);
     expect(passed("cherr")).toBe(all);
@@ -95,6 +96,20 @@ describe("verdict", () => {
     expect(page.text).toContain("app never answered</span>");
   });
 
+  test("the start gauge puts a started app on a log scale up to the 60 s allowed", async () => {
+    const page = await get("/gare/fixture/fixture-finished-a-1");
+    expect(page.text).toContain(
+      `<i style="width:${gaugePercent(21_000).toFixed(2)}%"></i>`,
+    );
+    expect(page.text).toContain('21s <span class="muted">of 60s</span>');
+    expect(gaugePercent(60_000)).toBe(100);
+    expect(gaugePercent(90_000)).toBe(100);
+    expect(gaugePercent(1000)).toBeCloseTo(35.99, 1);
+    expect(gaugePercent(10_000)).toBeCloseTo(71.99, 1);
+    expect(gaugePercent(240)).toBeGreaterThan(10);
+    expect(gaugePercent(0)).toBe(2);
+  });
+
   test("the works squares and incidents", async () => {
     const g = await verdict(join(root, "fixture"));
     const states = (id: string) =>
@@ -111,7 +126,7 @@ describe("verdict", () => {
     const g = await verdict(join(root, "fixture"));
     const c = g.certificates.find((x) => x.template.name === "finished");
     const expected = new Set(
-      TESTS.filter((t) => t.workOrder <= 3).map((t) => t.story),
+      CHECKS.filter((t) => t.workOrder <= 3).map((t) => t.story),
     ).size;
     expect(c?.storiesPassed).toBe(expected);
   });
@@ -149,7 +164,7 @@ describe("pages", () => {
     const page = await get("/gare/fixture/fixture-usage-a-1");
     expect(page.text).toContain("not attempted");
     expect(page.text).not.toContain("app never answered</span>");
-    const first = TESTS[0];
+    const first = CHECKS[0];
     expect(page.text).toContain(`#${first?.story} ${first?.name}`);
   });
 

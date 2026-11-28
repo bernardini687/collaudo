@@ -25,6 +25,15 @@ interface FakeSprite {
   wedged: boolean;
 }
 
+/** Stops a Service and whatever it started, as a Sprite does. */
+function killGroup(proc: Bun.Subprocess): void {
+  try {
+    process.kill(-proc.pid, "SIGKILL");
+  } catch {
+    // The group is already gone.
+  }
+}
+
 /** Each "Sprite" is a home directory with processes and a localhost URL that checks a bearer token. */
 export class FakeFleet implements Fleet {
   readonly #root: string;
@@ -223,6 +232,7 @@ export class FakeFleet implements Fleet {
       stdin: "ignore",
       stdout: "ignore",
       stderr: "ignore",
+      detached: true,
     });
     sprite.services.push({ name: service.name, proc, port: service.port });
   }
@@ -255,7 +265,7 @@ export class FakeFleet implements Fleet {
   async stopService(name: string, service: string): Promise<void> {
     for (const s of this.#sprite(name).services) {
       if (s.name !== service) continue;
-      s.proc.kill("SIGKILL");
+      killGroup(s.proc);
       await s.proc.exited;
     }
   }
@@ -295,7 +305,7 @@ export class FakeFleet implements Fleet {
 
   async destroy(name: string): Promise<void> {
     const sprite = this.#sprite(name);
-    for (const service of sprite.services) service.proc.kill("SIGKILL");
+    for (const service of sprite.services) killGroup(service.proc);
     await sprite.server.stop(true);
     await rm(sprite.home, { recursive: true, force: true });
     this.#sprites.delete(name);

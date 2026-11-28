@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { foldGrid } from "../src/suite/fold.ts";
-import { TESTS } from "../src/suite/tests.ts";
+import { CHECKS } from "../src/suite/tests.ts";
 
 const WORK_ORDERS = [1, 2, 3].map(
   (n) => `blueprint/work-orders/0${n}-order-${n}.md`,
@@ -9,7 +9,7 @@ const WORK_ORDERS = [1, 2, 3].map(
 
 /** Stories a fully attempted cantiere of the fixture gara has accepted. */
 export const PASSED = new Set(
-  TESTS.filter((t) => t.workOrder <= 3).map((t) => t.story),
+  CHECKS.filter((t) => t.workOrder <= 3).map((t) => t.story),
 ).size;
 
 export const CASES = [
@@ -102,12 +102,12 @@ async function writeCantiere(dir: string, gara: string, id: string, c: Case) {
       .join("\n"),
   );
   const results = c.started
-    ? TESTS.filter((t) => t.workOrder <= 3).map((t) => ({
+    ? CHECKS.filter((t) => t.workOrder <= 3).map((t) => ({
         story: t.story,
         passed: true,
       }))
     : [];
-  const stories = foldGrid(TESTS, results, {
+  const stories = foldGrid(CHECKS, results, {
     started: c.started,
     attemptedWorkOrders: new Set(c.orders),
   });

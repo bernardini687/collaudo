@@ -12,11 +12,11 @@ import {
 } from "./gara.ts";
 import type { PhaseRecord } from "./runner.ts";
 import type { StoryVerdict } from "./suite/fold.ts";
-import { TESTS } from "./suite/tests.ts";
+import { CHECKS } from "./suite/tests.ts";
 import { isObj, isStrList } from "./workflow.ts";
 
 const storyNames = new Map<number, string>();
-for (const t of TESTS)
+for (const t of CHECKS)
   if (!storyNames.has(t.story)) storyNames.set(t.story, t.name);
 
 export const STORY_COUNT = storyNames.size;

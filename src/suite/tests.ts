@@ -8,9 +8,23 @@ export interface SuiteTest {
   run: (app: App) => Promise<void>;
 }
 
-const MINUTE_MS = 60_000;
-
 export const TESTS: SuiteTest[] = [];
+
+type Check = Pick<SuiteTest, "story" | "workOrder" | "name">;
+
+/** What the collaudo checks itself, outside the browser; its results join the suite's. */
+export const OUTSIDE_CHECKS = {
+  start: {
+    story: 4,
+    workOrder: 1,
+    name: "the app answers within 60 seconds of ./serve, install and build included",
+  },
+  reach: {
+    story: 2,
+    workOrder: 1,
+    name: "the app answers from another machine under the host's own name",
+  },
+} satisfies Record<string, Check>;
 
 function test(
   story: number,
@@ -79,13 +93,6 @@ test(
     await app.page.getByTestId("new-board-title").waitFor();
   },
 );
-
-test(4, 1, "the home page answers within 60 seconds", async (app) => {
-  const started = Date.now();
-  await app.home();
-  await app.page.getByTestId("new-board-title").waitFor();
-  if (Date.now() - started > MINUTE_MS) throw new Error("took over 60 s");
-});
 
 // Boards
 test(5, 1, "boards are listed in creation order", async (app) => {
@@ -562,3 +569,6 @@ test(40, 6, "moved cards survive a reload", async (app) => {
   await app.expectCount("card", 2, app.column(0));
   await expectLayoutSurvivesReload(app);
 });
+
+/** Every check of a story, in the browser or outside it. */
+export const CHECKS: Check[] = [...TESTS, ...Object.values(OUTSIDE_CHECKS)];

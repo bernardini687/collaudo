@@ -3,10 +3,14 @@ import type { Subprocess } from "bun";
 import { VARIANTS } from "../reference/variants.ts";
 import { foldStories, type TestResult } from "../src/suite/fold.ts";
 import { runSuite } from "../src/suite/run.ts";
+import { OUTSIDE_CHECKS } from "../src/suite/tests.ts";
 import { waitUntilServing } from "./harness.ts";
 
 const SUITE_TIMEOUT_MS = 180_000;
-const STORIES = Array.from({ length: 40 }, (_, index) => index + 1);
+/** Story 4 is the collaudo's start measurement alone; every other story has browser tests. */
+const STORIES = Array.from({ length: 40 }, (_, index) => index + 1).filter(
+  (story) => story !== OUTSIDE_CHECKS.start.story,
+);
 const servers: Subprocess[] = [];
 
 async function judge(variant: string, port: number): Promise<TestResult[]> {
@@ -31,13 +35,14 @@ afterAll(() => {
 
 describe("hidden suite", () => {
   test(
-    "accepts 40/40 stories on the reference build",
+    "accepts every story it tests on the reference build",
     async () => {
       const results = await judge("", 18_100);
       const failed = results.filter((result) => !result.passed);
       expect(failed.map((r) => `${r.story} ${r.name}: ${r.error}`)).toEqual([]);
       const states = foldStories(results);
       expect(STORIES.filter((s) => states.get(s) !== "accepted")).toEqual([]);
+      expect([...states.keys()].toSorted((a, b) => a - b)).toEqual(STORIES);
       for (const result of results) {
         expect(result.workOrder).toBeGreaterThanOrEqual(1);
         expect(result.workOrder).toBeLessThanOrEqual(6);
