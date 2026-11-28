@@ -187,6 +187,13 @@ describe("pages", () => {
     expect(small.text).toContain('class="stack-bar" style="width:10.00%"');
   });
 
+  test("review reasons render backtick spans as code and escape the rest", async () => {
+    const page = await get("/gare/fixture/fixture-finished-a-1");
+    expect(page.text).toContain(
+      "structure &lt;ok&gt; in <code>src/a&lt;b&gt;.ts</code>, unpaired ` tick",
+    );
+  });
+
   test("section IV shows the cost and lists the incidents", async () => {
     const page = await get("/gare/fixture/fixture-finished-a-1");
     expect(page.text).toContain("of a five-hour window");

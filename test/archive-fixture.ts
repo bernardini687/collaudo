@@ -58,7 +58,7 @@ const review = {
   scores: Object.fromEntries(
     ["structure", "readability", "test_quality", "robustness"].map((d) => [
       d,
-      { score: 4, reason: `${d} <ok>` },
+      { score: 4, reason: `${d} <ok> in \`src/a<b>.ts\`, unpaired \` tick` },
     ]),
   ),
   tests: {

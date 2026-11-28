@@ -31,6 +31,8 @@ const clock = (d: Date): string =>
   `${DAYS[d.getUTCDay()]} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 const ringDate = (d: Date): string =>
   `${d.getUTCDate()} · ${ROMAN_MONTHS[d.getUTCMonth()]} · ${d.getUTCFullYear()}`;
+const withCode = (text: string): string =>
+  esc(text).replaceAll(/`([^`\n]+)`/gu, "<code>$1</code>");
 const span = (g: GaraVerdict): string =>
   `${clock(g.startedAt)} → ${clock(g.endedAt)}, ${day(g.endedAt)}`;
 
@@ -71,9 +73,10 @@ code,.mono { font-family:var(--mono); font-size:12px; }
 .seal { position:absolute; top:18px; right:30px; width:132px; height:132px; mix-blend-mode:multiply; opacity:.82; pointer-events:none; }
 .seal.mini { position:static; width:64px; height:64px; } .seal.big { width:88px; height:88px; position:static; }
 .seal.finished { color:#2a8a50; } .seal.did_not_start { color:var(--dns); } .seal.stopped { color:var(--stop); }
-.cert .kv { display:grid; grid-template-columns:150px 1fr; column-gap:24px; row-gap:8px; align-items:start; }
+.cert .kv { display:grid; grid-template-columns:150px minmax(0,1fr); column-gap:24px; row-gap:8px; align-items:start; }
 .cert .k { font-size:11px; line-height:var(--line); letter-spacing:.1em; text-transform:uppercase; color:var(--olive); }
 .cert .line { min-height:var(--line); display:flex; align-items:center; gap:12px; }
+.cert .line > span { min-width:0; overflow-wrap:anywhere; }
 .cert .sec { margin-top:32px; padding-top:24px; border-top:1px solid var(--rule); }
 .cert .sec h3 { font-size:17px; line-height:var(--line); font-weight:600; margin:0 0 16px; }
 .cert .sec h3 .rn { display:inline-block; min-width:34px; color:var(--olive); letter-spacing:.06em; }
@@ -108,6 +111,22 @@ code,.mono { font-family:var(--mono); font-size:12px; }
 .cert .signed { margin-top:40px; display:flex; justify-content:space-between; align-items:flex-end; font-size:13px; }
 .cert .signed .name { font-family:var(--sign); font-size:20px; line-height:40px; }
 .judges { max-width:640px; margin:0 auto; font-size:15px; line-height:24px; } .judges h1 { font-family:var(--serif); font-weight:400; font-size:32px; line-height:44px; margin:24px 0 12px; } .judges h2 { font-size:17px; margin:24px 0 4px; }
+@media (max-width:640px) {
+  .page { padding:20px 12px 40px; }
+  .cover .back { position:static; display:block; text-align:left; margin-bottom:16px; }
+  .cover h1 { font-size:30px; line-height:40px; }
+  .cover .idx { grid-template-columns:repeat(2,1fr); }
+  .gare .row { gap:12px; padding:16px; }
+  .cert { padding:28px 20px; }
+  .cert h2 { font-size:26px; line-height:34px; padding-right:72px; }
+  .seal { top:14px; right:14px; width:84px; height:84px; }
+  .cert .kv { grid-template-columns:minmax(0,1fr); row-gap:0; }
+  .cert .kv > .k { margin-top:12px; }
+  .gauge { width:auto; flex:1 1 auto; max-width:260px; }
+  .figs { flex-wrap:wrap; gap:8px 24px; }
+  .review { grid-template-columns:auto minmax(0,1fr); row-gap:4px; }
+  .review .why { grid-column:1 / -1; margin-bottom:12px; }
+}
 `;
 
 const FONTS =
@@ -250,7 +269,7 @@ function checkerSection(c: Certificate, g: GaraVerdict): string {
     )
       .map(
         ([dimension, { score, reason }]) =>
-          `<span>${esc(dimension.replace("_", " "))}</span><span class="dots" title="${score} of 5">${[1, 2, 3, 4, 5].map((n) => `<i class="${n <= score ? "on" : ""}"></i>`).join("")}</span><span class="why">${esc(reason)}</span>`,
+          `<span>${esc(dimension.replace("_", " "))}</span><span class="dots" title="${score} of 5">${[1, 2, 3, 4, 5].map((n) => `<i class="${n <= score ? "on" : ""}"></i>`).join("")}</span><span class="why">${withCode(reason)}</span>`,
       )
       .join("")}</div>`;
   }
