@@ -4,16 +4,18 @@ import { routineCommand } from "./routine-main.ts";
 import { codeload } from "./source.ts";
 import { spritesFleet } from "./sprites.ts";
 import { status } from "./status.ts";
-import { teardown } from "./teardown.ts";
+import { teardown, teardownAll } from "./teardown.ts";
 
 export const GARA_USAGE = `collaudo launch <gara.yaml> [--claude-token-file f] [--sprites-token-file f] [--recipient-file f]
   collaudo status <gara> [--sprites-token-file f]
-  collaudo teardown <gara> [--force] [--sprites-token-file f]
+  collaudo teardown <gara>|--all [--force] [--sprites-token-file f]
   collaudo routine <gara>   (runs on the main Sprite)`;
 
 const REPO = join(import.meta.dir, "..");
 /** The author keeps the secrets in the git-ignored `.scratch/`; each flag overrides one. */
 const SECRETS = join(REPO, ".scratch");
+/** The local, incremental backup of every gara: teardowns add to it, launch puts it back. */
+const BACKUP_DIR = join(SECRETS, "gare");
 
 /** The commands that act on a gara. Returns false for a command that isn't one of them. */
 export async function garaCommand(args: string[]): Promise<boolean> {
@@ -26,7 +28,8 @@ export async function garaCommand(args: string[]): Promise<boolean> {
   ) {
     return false;
   }
-  if (target === undefined || target.startsWith("--")) {
+  const all = command === "teardown" && target === "--all";
+  if (target === undefined || (target.startsWith("--") && !all)) {
     throw new Error(`Usage: ${GARA_USAGE}`);
   }
   const flag = (name: string, fallback: string): string => {
@@ -56,6 +59,7 @@ export async function garaCommand(args: string[]): Promise<boolean> {
           recipientFile: flag("recipient-file", "recipient"),
         },
         source: codeload,
+        backupDir: BACKUP_DIR,
       });
       console.log(
         `launched ${result.gara}: ${result.cantieri} cantieri, Collaudo ${result.commit.slice(0, 7)}\ncheck on it with: collaudo status ${result.gara}`,
@@ -66,11 +70,20 @@ export async function garaCommand(args: string[]): Promise<boolean> {
       process.stdout.write(await status(await fleet(), target));
       return true;
     case "teardown": {
-      const destroyed = await teardown(await fleet(), target, {
+      const options = {
+        backupDir: BACKUP_DIR,
         force: args.includes("--force"),
-      });
+      };
+      if (all) {
+        const destroyed = await teardownAll(await fleet(), options);
+        console.log(
+          `${destroyed.length} Sprites destroyed, the main one included; gare backed up to ${BACKUP_DIR}`,
+        );
+        return true;
+      }
+      const destroyed = await teardown(await fleet(), target, options);
       console.log(
-        `${target}: ${destroyed.length} workers destroyed, apps torn down`,
+        `${target}: ${destroyed.length} workers destroyed, apps torn down; gare backed up to ${BACKUP_DIR}`,
       );
       return true;
     }

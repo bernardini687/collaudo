@@ -250,6 +250,13 @@ export function spritesFleet(options: SpritesFleetOptions): Fleet {
       return found.some((sprite) => sprite.name === name);
     },
 
+    async list() {
+      const found = await limited("listing Sprites", callMs, () =>
+        client.listAllSprites(SPRITE_PREFIX),
+      );
+      return found.map((sprite) => sprite.name);
+    },
+
     exec,
 
     async push(name, local, remotePath, pushOptions = {}) {

@@ -68,6 +68,16 @@ class RecordingFleet extends FakeFleet {
     return super.exec(name, cmd, options);
   }
 
+  readonly urlAuth = new Map<string, "sprite" | "public">();
+
+  override async setUrlAuth(
+    name: string,
+    auth: "sprite" | "public",
+  ): Promise<void> {
+    await super.setUrlAuth(name, auth);
+    this.urlAuth.set(name, auth);
+  }
+
   override async create(name: string, labels: string[]): Promise<void> {
     await super.create(name, labels);
     this.created.push({ name, labels });
@@ -152,6 +162,7 @@ beforeEach(async () => {
       recipientFile: join(dir, "recipient"),
     },
     source: { fetch: () => Promise.reject(new Error("offline")) },
+    backupDir: join(dir, "backup"),
     now: () => new Date("2026-11-27T21:00:00Z"),
   };
 });
@@ -339,9 +350,36 @@ describe("the snapshot and the secrets", () => {
     expect(pages?.service.args.join(" ")).toContain(`serve gare ${commit}`);
   });
 
+  test("makes the main Sprite's URL public, since the gare pages are for visitors", async () => {
+    await launch(options);
+    expect(fleet.urlAuth.get(MAIN_SPRITE)).toBe("public");
+  });
+
   test("reuses a main Sprite that already exists", async () => {
     await fleet.create(MAIN_SPRITE, [MAIN_SPRITE]);
     await launch(options);
     expect(fleet.created).toHaveLength(1);
+  });
+});
+
+const backUp = (gara: string, config: string) =>
+  write(join(dir, "backup"), `${gara}/gara.yaml`, config);
+const onMain = (gara: string) =>
+  readFile(join(main(), "gare", gara, "gara.yaml"), "utf8");
+
+describe("the backup of earlier gare", () => {
+  test("puts every backed-up gara the main Sprite lacks back on it", async () => {
+    await backUp("gara-0", "earlier\n");
+    await launch(options);
+    expect(await onMain("gara-0")).toBe("earlier\n");
+    expect(await onMain("gara-1")).toBe(CONFIG);
+  });
+
+  test("leaves a gara already on the main Sprite as it is", async () => {
+    await fleet.create(MAIN_SPRITE, [MAIN_SPRITE]);
+    await write(join(main(), "gare"), "gara-0/gara.yaml", "live\n");
+    await backUp("gara-0", "stale\n");
+    await launch(options);
+    expect(await onMain("gara-0")).toBe("live\n");
   });
 });

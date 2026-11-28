@@ -81,6 +81,10 @@ export class FakeFleet implements Fleet {
     return [...this.#sprites.keys()];
   }
 
+  list(): Promise<string[]> {
+    return Promise.resolve(this.names());
+  }
+
   exists(name: string): Promise<boolean> {
     return Promise.resolve(this.#sprites.has(name));
   }
@@ -297,6 +301,10 @@ export function killable(
       exists: async (name) => {
         await gate({ op: "exists", name });
         return await fleet.exists(name);
+      },
+      list: async () => {
+        await gate({ op: "list", name: "" });
+        return await fleet.list();
       },
       exec: async (name, cmd, options) => {
         await gate({ op: "exec", name, cmd });

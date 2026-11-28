@@ -1,6 +1,7 @@
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { restoreMissingGare } from "./backup.ts";
 import { buildBundles } from "./bundles.ts";
 import { CALL_MS, call, type Fleet } from "./fleet.ts";
 import {
@@ -28,6 +29,8 @@ export interface LaunchOptions {
   fleet: Fleet;
   secrets: LaunchSecrets;
   source: SkillSource;
+  /** The local backup of gare; launch puts back every one the main Sprite lacks. */
+  backupDir: string;
   now?: () => Date;
 }
 
@@ -134,6 +137,7 @@ export async function launch(options: LaunchOptions): Promise<{
     if (!(await fleet.exists(MAIN_SPRITE))) {
       await fleet.create(MAIN_SPRITE, [MAIN_SPRITE]);
     }
+    await restoreMissingGare(fleet, options.backupDir);
     const taken = await fleet.exec(
       MAIN_SPRITE,
       ["bash", "-c", `test -e ${archive}`],
@@ -177,6 +181,7 @@ export async function launch(options: LaunchOptions): Promise<{
         args: [index, "serve", "gare", commit, String(PAGES_PORT)],
         port: PAGES_PORT,
       });
+      await fleet.setUrlAuth(MAIN_SPRITE, "public");
       await fleet.registerService(MAIN_SPRITE, {
         name: "routine",
         cmd: "bun",
