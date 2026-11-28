@@ -1,0 +1,16 @@
+name: hacksgiving-2026
+blueprint: kanban@kanban-v2
+templates:
+  - name: bun-backend
+    scaffold: "bun create bernardini687/bun-backend-template ."
+  - name: bare
+    scaffold: ""
+workflows:
+  - workflows/implement.yaml
+  - workflows/implement-simplify-review.yaml
+repetitions: 1
+work_orders: all
+foreword: |
+  With just 1 repetition, results can't be considered conclusive, nevertheless they may give a hint. My boss, Mr. Collaudo, does not give me infinite tokens to run a conclusive experiment.
+notes: |
+  bun-backend is a backend template, asked here to build a browser app.
