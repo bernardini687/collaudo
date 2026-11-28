@@ -42,6 +42,8 @@ export interface Fleet {
   ): Promise<void>;
   /** The Sprite's Services, and whether each is up: running, or starting. */
   services(name: string): Promise<{ name: string; up: boolean }[]>;
+  /** Deletes a Service and its script; a Service that isn't there is no error. */
+  removeService(name: string, service: string): Promise<void>;
   setUrlAuth(name: string, auth: "sprite" | "public"): Promise<void>;
   /** Fetches a path of the Sprite's URL, sending the bearer token. */
   fetchUrl(

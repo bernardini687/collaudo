@@ -11,10 +11,11 @@ import {
   MAIN_SPRITE,
   parseGara,
 } from "./gara.ts";
+import { writeJson } from "./json-file.ts";
 import { checkout, git, inspectRepo } from "./repo.ts";
 import { buildRunner } from "./runner-build.ts";
 import { listWorkOrders } from "./routine.ts";
-import { routineServiceOf, runningGare } from "./routine-service.ts";
+import { clearRoutines, routineServiceOf } from "./routine-service.ts";
 import type { SkillSource } from "./source.ts";
 
 interface LaunchSecrets {
@@ -45,9 +46,6 @@ const SCC_URL =
 /** The size count and the hidden suite run on the main Sprite: it needs `scc` and Chromium. */
 const provisionTools = (snapshot: string) =>
   `mkdir -p bin && (command -v scc >/dev/null || curl -fsSL ${SCC_URL} | tar -xz -C bin scc) && cd ${snapshot} && bunx playwright install --with-deps chromium`;
-
-const writeJson = (path: string, value: unknown) =>
-  Bun.write(path, `${JSON.stringify(value, null, 2)}\n`);
 
 /** Like `Promise.all`, but waits for every operation, so a rollback never races one still running. */
 async function settled(operations: Promise<unknown>[]): Promise<void> {
@@ -138,7 +136,7 @@ export async function launch(options: LaunchOptions): Promise<{
     if (!(await fleet.exists(MAIN_SPRITE))) {
       await fleet.create(MAIN_SPRITE, [MAIN_SPRITE]);
     }
-    const [running] = await runningGare(fleet);
+    const running = await clearRoutines(fleet);
     if (running !== undefined) {
       throw new GaraError([
         `${running} is still running on ${MAIN_SPRITE}: launch once it has finished`,

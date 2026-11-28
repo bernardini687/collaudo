@@ -210,8 +210,7 @@ export class FakeFleet implements Fleet {
     service: { name: string; cmd: string; args: string[]; port?: number },
   ): Promise<void> {
     const sprite = this.#sprite(name);
-    await this.stopService(name, service.name);
-    sprite.services = sprite.services.filter((s) => s.name !== service.name);
+    await this.removeService(name, service.name);
     const proc = Bun.spawn([service.cmd, ...service.args], {
       cwd: sprite.home,
       env: this.#envWith(
@@ -231,6 +230,12 @@ export class FakeFleet implements Fleet {
         up: proc.exitCode === null && proc.signalCode === null,
       })),
     );
+  }
+
+  async removeService(name: string, service: string): Promise<void> {
+    await this.stopService(name, service);
+    const sprite = this.#sprite(name);
+    sprite.services = sprite.services.filter((s) => s.name !== service);
   }
 
   /** A gara's routine Service on the main Sprite, a placeholder that stays up until it is stopped. */
@@ -358,6 +363,10 @@ export function killable(
       services: async (name) => {
         await gate({ op: "services", name });
         return await fleet.services(name);
+      },
+      removeService: async (name, service) => {
+        await gate({ op: "removeService", name });
+        await fleet.removeService(name, service);
       },
       setUrlAuth: async (name, auth) => {
         await gate({ op: "setUrlAuth", name });

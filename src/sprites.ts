@@ -100,6 +100,8 @@ const named = (name: string): string => {
 
 const transferName = (): string => `${TRANSFER_DIR}/${crypto.randomUUID()}.tar`;
 
+const scriptOf = (service: string): string => `${SERVICE_DIR}/${service}.sh`;
+
 /** The production fleet: every operation of the routine on a real Sprite, through the SDK. */
 export function spritesFleet(options: SpritesFleetOptions): Fleet {
   const { token } = options;
@@ -225,6 +227,21 @@ export function spritesFleet(options: SpritesFleetOptions): Fleet {
     return { url, token };
   }
 
+  /** Deletes the Service if it is there; its script stays. */
+  async function deleteService(name: string, service: string): Promise<void> {
+    const sprite = client.sprite(named(name));
+    await limited(
+      `deleting Service ${service} on ${name}`,
+      callMs,
+      async () => {
+        const present = await sprite.listServices();
+        if (present.some((s) => s.name === service)) {
+          await sprite.deleteService(service);
+        }
+      },
+    );
+  }
+
   /** A Sprite keeps its URL, so polling an app asks the API for it once. */
   const urls = new Map<string, string>();
 
@@ -302,8 +319,9 @@ export function spritesFleet(options: SpritesFleetOptions): Fleet {
     },
 
     async registerService(name, service) {
-      named(name);
-      const script = `${SERVICE_DIR}/${service.name}.sh`;
+      // Creating over a Service only updates its definition: the old process keeps running, or stays dead.
+      await deleteService(name, service.name);
+      const script = scriptOf(service.name);
       const body = [
         "#!/bin/bash",
         BIN_FIRST,
@@ -315,13 +333,7 @@ export function spritesFleet(options: SpritesFleetOptions): Fleet {
         `registering ${service.name} on ${name}`,
         callMs,
         async () => {
-          const sprite = client.sprite(name);
-          // Creating over a Service only updates its definition: the old process keeps running, or stays dead.
-          const present = await sprite.listServices();
-          if (present.some((s) => s.name === service.name)) {
-            await sprite.deleteService(service.name);
-          }
-          const stream = await sprite.createService(
+          const stream = await client.sprite(name).createService(
             service.name,
             {
               cmd: "bash",
@@ -346,6 +358,11 @@ export function spritesFleet(options: SpritesFleetOptions): Fleet {
         name: service,
         up: state?.status === "running" || state?.status === "starting",
       }));
+    },
+
+    async removeService(name, service) {
+      await deleteService(name, service);
+      await shOrThrow(name, `rm -f ${shellQuote(scriptOf(service))}`);
     },
 
     async setUrlAuth(name, auth) {

@@ -5,6 +5,7 @@ import { listGare, parseObject, readArchive } from "./archive.ts";
 import { backUpGare } from "./backup.ts";
 import type { Fleet } from "./fleet.ts";
 import { cantieri, MAIN_SPRITE } from "./gara.ts";
+import { writeJson } from "./json-file.ts";
 import { runningGare } from "./routine-service.ts";
 
 interface TeardownOptions {
@@ -25,12 +26,11 @@ export async function teardown(
 ): Promise<string[]> {
   const { dir, gara, meta } = await readArchive(fleet, name);
   await refuseRunning(fleet, options.force, name);
-  const destroyed: string[] = [];
-  for (const { sprite: worker } of cantieri(gara)) {
-    if (worker === MAIN_SPRITE || !(await fleet.exists(worker))) continue;
-    await fleet.destroy(worker);
-    destroyed.push(worker);
-  }
+  const live = new Set(await fleet.list());
+  const destroyed = cantieri(gara)
+    .map(({ sprite }) => sprite)
+    .filter((worker) => worker !== MAIN_SPRITE && live.has(worker));
+  await Promise.all(destroyed.map((worker) => fleet.destroy(worker)));
   const local = await mkdtemp(join(tmpdir(), "collaudo-teardown-"));
   try {
     const file = join(local, "gara.json");
@@ -92,4 +92,4 @@ async function refuseRunning(
 }
 
 const writeTornDown = (file: string, meta: Record<string, unknown>) =>
-  Bun.write(file, `${JSON.stringify({ ...meta, torn_down: true }, null, 2)}\n`);
+  writeJson(file, { ...meta, torn_down: true });

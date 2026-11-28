@@ -146,6 +146,7 @@ describe("names", () => {
       f.destroy("other-sprite"),
       f.setUrlAuth("other-sprite", "public"),
       f.registerService("other-sprite", { name: "s", cmd: "true", args: [] }),
+      f.removeService("other-sprite", "s"),
       f.liveness("other-sprite"),
       f.access("other-sprite"),
       f.exists("other-sprite"),
@@ -323,6 +324,22 @@ describe("services", () => {
       { name: "d", up: false },
       { name: "e", up: false },
     ]);
+  });
+
+  test("removing a Service deletes it and its script, and a missing one is no error", async () => {
+    const f = fleet();
+    await f.registerService("collaudo-main", {
+      name: "routine-g",
+      cmd: "true",
+      args: [],
+    });
+    const script = join(home, ".collaudo-services", "routine-g.sh");
+    expect(await Bun.file(script).exists()).toBe(true);
+    await f.removeService("collaudo-main", "routine-g");
+    expect(sdk.calls).toContain("delete service routine-g");
+    expect(sdk.services).toEqual([]);
+    expect(await Bun.file(script).exists()).toBe(false);
+    await f.removeService("collaudo-main", "routine-g");
   });
 
   test("a Service without a port has no httpPort", async () => {

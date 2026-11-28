@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { MAIN_SPRITE } from "../src/gara.ts";
 import { routineServiceOf } from "../src/routine-service.ts";
 import { teardown, teardownAll } from "../src/teardown.ts";
-import { FakeFleet } from "./fake-fleet.ts";
+import { FakeFleet, killable } from "./fake-fleet.ts";
 import { failure, rejection } from "./harness.ts";
 
 const CONFIG = `
@@ -73,6 +73,17 @@ describe("collaudo teardown", () => {
     });
     expect(await archive("gara.yaml")).toBe(CONFIG);
     expect(await archive("cantieri/repo.bundle")).toBe("bundle");
+  });
+
+  test("lists the Sprites once, rather than asking after each worker", async () => {
+    const ops: string[] = [];
+    const counted = killable(fleet, ({ op }) => {
+      ops.push(op);
+      return false;
+    }).fleet;
+    await teardown(counted, "gara-1", { backupDir });
+    expect(ops.filter((op) => op === "list")).toHaveLength(1);
+    expect(ops).not.toContain("exists");
   });
 
   test("can be run again after a worker is already gone", async () => {

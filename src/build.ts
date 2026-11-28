@@ -2,6 +2,7 @@ import { copyFile, mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { BASE_DIR, loadBase, mergeSettings, phaseConfig } from "./base.ts";
 import { hashDir } from "./hash.ts";
+import { writeJson } from "./json-file.ts";
 import type { SkillSource } from "./source.ts";
 import { parseWorkflow } from "./workflow.ts";
 
@@ -11,9 +12,6 @@ export interface BuildOptions {
   source: SkillSource;
   baseDir?: string;
 }
-
-const writeJson = (path: string, value: unknown) =>
-  Bun.write(path, `${JSON.stringify(value, null, 2)}\n`);
 
 export async function buildBundle({
   workflowFile,

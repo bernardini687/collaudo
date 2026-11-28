@@ -33,6 +33,7 @@ import { MAX_WAIT_MS, Pacer, probe, readingOf } from "./pacing.ts";
 import { BASELINE_MESSAGE } from "./checker/size.ts";
 import { type Clock, collaudo } from "./collaudo.ts";
 import { type Mailer, sendVerdictEmail } from "./email.ts";
+import { writeJson } from "./json-file.ts";
 import { isObj } from "./workflow.ts";
 import { reach, retry, until, WEDGE_GRACE_MS, Wedged } from "./wedge.ts";
 import {
@@ -156,10 +157,11 @@ async function provision(
     toolchain[tool] = version === "" ? null : version;
   }
   site.claudeVersion = harnessVersion(toolchain["claude"] ?? "");
-  await Bun.write(
-    join(recordDir, "provisioning.json"),
-    `${JSON.stringify({ template: template.name, template_commit: head ?? null, toolchain }, null, 2)}\n`,
-  );
+  await writeJson(join(recordDir, "provisioning.json"), {
+    template: template.name,
+    template_commit: head ?? null,
+    toolchain,
+  });
 
   await bundleRepo(fleet, sprite, recordDir);
   await installTools(options, site);
@@ -326,19 +328,12 @@ async function markEnded(
   if (!(await file.exists())) return;
   const meta: unknown = await file.json();
   if (!isObj(meta) || (meta["ended_at"] ?? null) !== null) return;
-  await Bun.write(
-    file,
-    `${JSON.stringify(
-      {
-        ...meta,
-        ended_at: at.toISOString(),
-        stopped: state.stopped,
-        recoveries: state.recoveries,
-      },
-      null,
-      2,
-    )}\n`,
-  );
+  await writeJson(file, {
+    ...meta,
+    ended_at: at.toISOString(),
+    stopped: state.stopped,
+    recoveries: state.recoveries,
+  });
 }
 
 /**
@@ -354,7 +349,7 @@ export async function runGara(options: RoutineOptions): Promise<void> {
     : emptyState();
   state.error = null;
   const save = async () => {
-    await Bun.write(`${file}.tmp`, `${JSON.stringify(state, null, 2)}\n`);
+    await writeJson(`${file}.tmp`, state);
     await rename(`${file}.tmp`, file);
   };
   await save();
@@ -773,17 +768,10 @@ async function drive(
   // workflow; each round then starts one place further along.
   const base = rotate(sites, 1);
   const rounds = workOrders.map((_, round) => rotate(base, round));
-  await Bun.write(
-    join(options.archiveDir, "run-order.json"),
-    `${JSON.stringify(
-      {
-        base: base.map((s) => s.cantiere.id),
-        rounds: rounds.map((r) => r.map((s) => s.cantiere.id)),
-      },
-      null,
-      2,
-    )}\n`,
-  );
+  await writeJson(join(options.archiveDir, "run-order.json"), {
+    base: base.map((s) => s.cantiere.id),
+    rounds: rounds.map((r) => r.map((s) => s.cantiere.id)),
+  });
 
   const pacer = new Pacer(clock, async (wait) => {
     state.wait = wait;

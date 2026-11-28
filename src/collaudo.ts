@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { runChecker } from "./checker/index.ts";
 import { call, CLAUDE_TOKEN, type Fleet } from "./fleet.ts";
 import { MAIN_SPRITE } from "./gara.ts";
+import { writeJson } from "./json-file.ts";
 import type { Gate } from "./pacing.ts";
 import { foldGrid, type TestResult } from "./suite/fold.ts";
 import { isObj } from "./workflow.ts";
@@ -133,19 +134,12 @@ export async function collaudo(options: CollaudoOptions): Promise<void> {
   await fleet.setUrlAuth(sprite, "public");
   // The record comes last: it is what says the collaudo is done, so a routine that restarts
   // before it is written gives the collaudo again.
-  await Bun.write(
-    join(options.recordDir, "collaudo.json"),
-    `${JSON.stringify(
-      {
-        started,
-        start_ms: startMs,
-        last_line: started ? null : await lastLine(fleet, sprite),
-        results,
-        stories,
-        checker,
-      },
-      null,
-      2,
-    )}\n`,
-  );
+  await writeJson(join(options.recordDir, "collaudo.json"), {
+    started,
+    start_ms: startMs,
+    last_line: started ? null : await lastLine(fleet, sprite),
+    results,
+    stories,
+    checker,
+  });
 }

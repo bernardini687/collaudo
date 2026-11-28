@@ -378,6 +378,18 @@ describe("the snapshot and the secrets", () => {
     ).toBe(true);
   });
 
+  test("clears a finished gara's routine Service, so only one routine is ever on the main Sprite", async () => {
+    await launch(options);
+    await fleet.stopService(MAIN_SPRITE, routineServiceOf("gara-1"));
+    await writeFile(options.garaFile, CONFIG.replace("gara-1", "gara-2"));
+    await launch(options);
+    const services = await fleet.services(MAIN_SPRITE);
+    expect(services.map((s) => s.name).toSorted()).toEqual([
+      "pages",
+      routineServiceOf("gara-2"),
+    ]);
+  });
+
   test("reuses a main Sprite that already exists", async () => {
     await fleet.create(MAIN_SPRITE, [MAIN_SPRITE]);
     await launch(options);

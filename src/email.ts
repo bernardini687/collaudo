@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { call, type Fleet, runHeadless } from "./fleet.ts";
 import { MAIN_SPRITE } from "./gara.ts";
 import { esc } from "./html.ts";
+import { writeJson } from "./json-file.ts";
 import { garaHref } from "./pages.ts";
 import { classify, closedWindows } from "./runner.ts";
 import { summarise } from "./stream.ts";
@@ -248,8 +249,8 @@ export async function sendVerdictEmail(options: EmailOptions): Promise<void> {
     idempotencyKey: `collaudo-verdict-${gara.name}`,
     inline: signature,
   });
-  await Bun.write(
-    marker,
-    `${JSON.stringify({ sent_at: new Date().toISOString(), note: note !== null }, null, 2)}\n`,
-  );
+  await writeJson(marker, {
+    sent_at: new Date().toISOString(),
+    note: note !== null,
+  });
 }
