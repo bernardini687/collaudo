@@ -5,6 +5,7 @@ import { type Archive, listGare, readArchive } from "./archive.ts";
 import { backUpGare } from "./backup.ts";
 import type { Fleet } from "./fleet.ts";
 import { cantieri, MAIN_SPRITE } from "./gara.ts";
+import { runningGara } from "./routine-service.ts";
 
 interface TeardownOptions {
   /** The local backup the gare are added to. */
@@ -23,7 +24,7 @@ export async function teardown(
   options: TeardownOptions,
 ): Promise<string[]> {
   const archive = await readArchive(fleet, name);
-  refuseRunning([archive], options);
+  await refuseRunning(fleet, options, name);
   const destroyed: string[] = [];
   for (const { sprite: worker } of cantieri(archive.gara)) {
     if (worker === MAIN_SPRITE || !(await fleet.exists(worker))) continue;
@@ -54,7 +55,7 @@ export async function teardownAll(
     const archives = await Promise.all(
       (await listGare(fleet)).map((name) => readArchive(fleet, name)),
     );
-    refuseRunning(archives, options);
+    await refuseRunning(fleet, options);
     await backUpGare(fleet, options.backupDir);
     for (const archive of archives) {
       await writeTornDown(
@@ -70,13 +71,17 @@ export async function teardownAll(
   return sprites;
 }
 
-function refuseRunning(archives: Archive[], options: TeardownOptions): void {
-  const live = archives.filter(
-    ({ ended, state }) => !ended && state.error === null,
-  );
-  if (live.length === 0 || options.force === true) return;
+/** Refuses while the routine drives the gara named, or any gara when none is named. */
+async function refuseRunning(
+  fleet: Fleet,
+  options: TeardownOptions,
+  name?: string,
+): Promise<void> {
+  if (options.force === true) return;
+  const running = await runningGara(fleet);
+  if (running === null || (name !== undefined && running !== name)) return;
   throw new Error(
-    `${live.map((a) => a.gara.name).join(", ")} still running: its workers are being driven. Wait for it, or pass --force`,
+    `${running} still running: its workers are being driven. Wait for it, or pass --force`,
   );
 }
 

@@ -51,7 +51,7 @@ export interface SpritesApi {
       duration: string,
     ): Promise<{ next(): Promise<unknown> }>;
     updateURLSettings(settings: { auth: string }): Promise<void>;
-    listServices(): Promise<{ name: string }[]>;
+    listServices(): Promise<{ name: string; state?: { status: string } }[]>;
     deleteService(name: string): Promise<void>;
   };
   getSprite(
@@ -336,6 +336,16 @@ export function spritesFleet(options: SpritesFleetOptions): Fleet {
           }
         },
       );
+    },
+
+    async services(name) {
+      const found = await limited(`listing Services on ${name}`, callMs, () =>
+        client.sprite(named(name)).listServices(),
+      );
+      return found.map(({ name: service, state }) => ({
+        name: service,
+        up: state?.status === "running" || state?.status === "starting",
+      }));
     },
 
     async setUrlAuth(name, auth) {

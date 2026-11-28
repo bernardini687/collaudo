@@ -3,6 +3,7 @@ import { archiveDirOf, parseGara } from "./gara.ts";
 import { gatewayMailer } from "./gateway-mailer.ts";
 import { startHeartbeat } from "./heartbeat.ts";
 import { runGara } from "./routine.ts";
+import { routineServiceOf } from "./routine-service.ts";
 import { spritesFleet } from "./sprites.ts";
 
 const INBOX = "mr.collaudo@agentmail.to";
@@ -52,7 +53,7 @@ export async function routineCommand(name: string): Promise<void> {
     });
   } finally {
     await release();
-    await Bun.spawn([spriteEnv, "services", "stop", "routine"], {
+    await Bun.spawn([spriteEnv, "services", "stop", routineServiceOf(name)], {
       stdout: "ignore",
       stderr: "ignore",
     }).exited;

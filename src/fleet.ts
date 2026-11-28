@@ -40,6 +40,8 @@ export interface Fleet {
     name: string,
     service: { name: string; cmd: string; args: string[]; port?: number },
   ): Promise<void>;
+  /** The Sprite's Services, and whether each is up: running, or starting. */
+  services(name: string): Promise<{ name: string; up: boolean }[]>;
   setUrlAuth(name: string, auth: "sprite" | "public"): Promise<void>;
   /** Fetches a path of the Sprite's URL, sending the bearer token. */
   fetchUrl(

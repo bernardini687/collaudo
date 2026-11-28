@@ -42,7 +42,7 @@ foreword: Hello
 /** A fleet that records what it is asked to register instead of running it. */
 class RecordingFleet extends FakeFleet {
   readonly created: { name: string; labels: string[] }[] = [];
-  readonly services: {
+  readonly registered: {
     sprite: string;
     service: { name: string; args: string[]; port?: number | undefined };
   }[] = [];
@@ -83,12 +83,17 @@ class RecordingFleet extends FakeFleet {
     this.created.push({ name, labels });
   }
 
-  override registerService(
+  /** Each Service registered is recorded, and stands up as a placeholder that runs until stopped. */
+  override async registerService(
     sprite: string,
     service: { name: string; cmd: string; args: string[]; port?: number },
   ): Promise<void> {
-    this.services.push({ sprite, service });
-    return Promise.resolve();
+    this.registered.push({ sprite, service });
+    await super.registerService(sprite, {
+      name: service.name,
+      cmd: "sleep",
+      args: ["60"],
+    });
   }
 }
 
@@ -202,6 +207,7 @@ describe("refusals, before anything reaches a Sprite", () => {
 
   test("a gara whose archive is already on the main Sprite", async () => {
     await launch(options);
+    await fleet.stopService(MAIN_SPRITE, "routine-gara-1");
     expect(await failure(launch(options))).toMatch(/already/u);
   });
 });
@@ -312,7 +318,7 @@ describe("the snapshot and the secrets", () => {
       expect(await readFile(path, "utf8")).toBe(text);
       expect(((await stat(path)).mode & 0o777).toString(8)).toBe("600");
     }
-    const seen = JSON.stringify(fleet.services);
+    const seen = JSON.stringify(fleet.registered);
     for (const secret of [
       "claude-secret",
       "sprites-secret",
@@ -340,12 +346,14 @@ describe("the snapshot and the secrets", () => {
   test("starts the routine as a Service on this gara's archive, and serves the pages", async () => {
     await launch(options);
     const commit = await git(repo, "rev-parse", "HEAD");
-    const routine = fleet.services.find((s) => s.service.name === "routine");
+    const routine = fleet.registered.find(
+      (s) => s.service.name === "routine-gara-1",
+    );
     expect(routine?.sprite).toBe(MAIN_SPRITE);
     expect(routine?.service.args.join(" ")).toContain(
       `snapshots/${commit}/src/index.ts routine gara-1`,
     );
-    const pages = fleet.services.find((s) => s.service.name === "pages");
+    const pages = fleet.registered.find((s) => s.service.name === "pages");
     expect(pages?.service.port).toBe(8080);
     expect(pages?.service.args.join(" ")).toContain(`serve gare ${commit}`);
   });
@@ -353,6 +361,20 @@ describe("the snapshot and the secrets", () => {
   test("makes the main Sprite's URL public, since the gare pages are for visitors", async () => {
     await launch(options);
     expect(fleet.urlAuth.get(MAIN_SPRITE)).toBe("public");
+  });
+
+  test("refuses while another gara's routine is up on the main Sprite, and goes once it stops", async () => {
+    await launch(options);
+    await writeFile(options.garaFile, CONFIG.replace("gara-1", "gara-2"));
+    expect(await failure(launch(options))).toMatch(/gara-1 is still running/u);
+    expect(
+      await Bun.file(join(main(), "gare", "gara-2", "gara.yaml")).exists(),
+    ).toBe(false);
+    await fleet.stopService(MAIN_SPRITE, "routine-gara-1");
+    await launch(options);
+    expect(
+      await Bun.file(join(main(), "gare", "gara-2", "gara.yaml")).exists(),
+    ).toBe(true);
   });
 
   test("reuses a main Sprite that already exists", async () => {

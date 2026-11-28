@@ -17,7 +17,11 @@ import { spritesFleet, type SpritesApi } from "../src/sprites.ts";
 /** The slice of the SDK the adapter uses, with a local directory standing in for a Sprite's home. */
 function fakeSdk(home: string) {
   const calls: string[] = [];
-  const services: { name: string; config: Record<string, unknown> }[] = [];
+  const services: {
+    name: string;
+    config: Record<string, unknown>;
+    state?: { status: string };
+  }[] = [];
   const urlSettings: unknown[] = [];
   const warm = new Map<string, Date | undefined>();
   const resolveIn = (path: string) =>
@@ -71,7 +75,12 @@ function fakeSdk(home: string) {
       readFile: (path: string) => readFile(resolveIn(path)),
     }),
     listServices: () =>
-      Promise.resolve(services.map((s) => ({ name: s.name }))),
+      Promise.resolve(
+        services.map((s) => ({
+          name: s.name,
+          ...(s.state === undefined ? {} : { state: s.state }),
+        })),
+      ),
     deleteService(service: string) {
       calls.push(`delete service ${service}`);
       services.splice(
@@ -301,6 +310,25 @@ describe("services", () => {
       args: ["-c", "false"],
     });
     expect(sdk.services.map((s) => s.name)).toEqual(["routine"]);
+  });
+
+  test("a Service is up while it runs or starts, and down once stopped or failed", async () => {
+    const f = fleet();
+    for (const name of ["a", "b", "c", "d", "e"]) {
+      await f.registerService("collaudo-main", { name, cmd: "true", args: [] });
+    }
+    const statuses = ["running", "starting", "stopped", "failed"];
+    for (const [i, status] of statuses.entries()) {
+      const service = sdk.services[i];
+      if (service !== undefined) service.state = { status };
+    }
+    expect(await f.services("collaudo-main")).toEqual([
+      { name: "a", up: true },
+      { name: "b", up: true },
+      { name: "c", up: false },
+      { name: "d", up: false },
+      { name: "e", up: false },
+    ]);
   });
 
   test("a Service without a port has no httpPort", async () => {

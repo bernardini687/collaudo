@@ -13,7 +13,11 @@ interface FakeSprite {
   home: string;
   token: string;
   isPublic: boolean;
-  services: { proc: Bun.Subprocess; port: number | undefined }[];
+  services: {
+    name: string;
+    proc: Bun.Subprocess;
+    port: number | undefined;
+  }[];
   server: Bun.Server<undefined>;
   lastWarmingAt: Date | undefined;
   /** A wedged Sprite answers nothing: its calls time out or fail. */
@@ -200,11 +204,13 @@ export class FakeFleet implements Fleet {
     await cp(source, local, { recursive: true });
   }
 
-  registerService(
+  async registerService(
     name: string,
     service: { name: string; cmd: string; args: string[]; port?: number },
   ): Promise<void> {
     const sprite = this.#sprite(name);
+    await this.stopService(name, service.name);
+    sprite.services = sprite.services.filter((s) => s.name !== service.name);
     const proc = Bun.spawn([service.cmd, ...service.args], {
       cwd: sprite.home,
       env: this.#envWith(
@@ -214,8 +220,25 @@ export class FakeFleet implements Fleet {
       stdout: "ignore",
       stderr: "ignore",
     });
-    sprite.services.push({ proc, port: service.port });
-    return Promise.resolve();
+    sprite.services.push({ name: service.name, proc, port: service.port });
+  }
+
+  services(name: string): Promise<{ name: string; up: boolean }[]> {
+    return Promise.resolve(
+      this.#sprite(name).services.map(({ name: service, proc }) => ({
+        name: service,
+        up: proc.exitCode === null && proc.signalCode === null,
+      })),
+    );
+  }
+
+  /** What `sprite-env services stop` does on a real Sprite. */
+  async stopService(name: string, service: string): Promise<void> {
+    for (const s of this.#sprite(name).services) {
+      if (s.name !== service) continue;
+      s.proc.kill("SIGKILL");
+      await s.proc.exited;
+    }
   }
 
   setUrlAuth(name: string, auth: "sprite" | "public"): Promise<void> {
@@ -321,6 +344,10 @@ export function killable(
       registerService: async (name, service) => {
         await gate({ op: "registerService", name });
         await fleet.registerService(name, service);
+      },
+      services: async (name) => {
+        await gate({ op: "services", name });
+        return await fleet.services(name);
       },
       setUrlAuth: async (name, auth) => {
         await gate({ op: "setUrlAuth", name });

@@ -52,6 +52,14 @@ const seedMeta = async (meta: unknown): Promise<string> => {
   return file;
 };
 
+/** A routine Service on the main Sprite that stays up until it is stopped. */
+const upRoutine = (gara: string) =>
+  fleet.registerService(MAIN_SPRITE, {
+    name: `routine-${gara}`,
+    cmd: "sleep",
+    args: ["60"],
+  });
+
 const archive = (file: string) =>
   readFile(join(fleet.home(MAIN_SPRITE), "gare", "gara-1", file), "utf8");
 
@@ -83,16 +91,25 @@ describe("collaudo teardown", () => {
     });
   });
 
-  test("refuses a gara still running, unless forced", async () => {
+  test("refuses a gara whose routine is still up, unless forced", async () => {
+    await upRoutine("gara-1");
+    const error = await rejection(teardown(fleet, "gara-1", { backupDir }));
+    expect(String(error)).toMatch(/gara-1 still running/u);
+    expect(fleet.names()).toHaveLength(4);
+    await teardown(fleet, "gara-1", { backupDir, force: true });
+    expect(fleet.names()).toHaveLength(2);
+  });
+
+  test("tears down an unfinished gara whose routine is down", async () => {
     await fleet.push(
       MAIN_SPRITE,
       await seedMeta({ torn_down: false, ended_at: null }),
       "gare/gara-1/gara.json",
     );
-    const error = await rejection(teardown(fleet, "gara-1", { backupDir }));
-    expect(String(error)).toMatch(/still running/u);
-    expect(fleet.names()).toHaveLength(4);
-    await teardown(fleet, "gara-1", { backupDir, force: true });
+    await upRoutine("gara-1");
+    await fleet.stopService(MAIN_SPRITE, "routine-gara-1");
+    await upRoutine("gara-2");
+    await teardown(fleet, "gara-1", { backupDir });
     expect(fleet.names()).toHaveLength(2);
   });
 
@@ -130,14 +147,10 @@ describe("collaudo teardown --all", () => {
     ).toMatchObject({ torn_down: true });
   });
 
-  test("refuses while a gara is still running, unless forced, destroying nothing", async () => {
-    await fleet.push(
-      MAIN_SPRITE,
-      await seedMeta({ torn_down: false, ended_at: null }),
-      "gare/gara-1/gara.json",
-    );
+  test("refuses while a gara's routine is up, unless forced, destroying nothing", async () => {
+    await upRoutine("gara-1");
     expect(await failure(teardownAll(fleet, { backupDir }))).toMatch(
-      /gara-1.*still running/u,
+      /gara-1 still running/u,
     );
     expect(fleet.names()).toHaveLength(4);
     await teardownAll(fleet, { backupDir, force: true });

@@ -64,6 +64,11 @@ describe("collaudo status", () => {
         phase("blueprint/work-orders/01-first.md", "simplify", "timeout"),
       ].join("\n"),
     });
+    await fleet.registerService(MAIN_SPRITE, {
+      name: "routine-gara-1",
+      cmd: "sleep",
+      args: ["60"],
+    });
     const text = await status(fleet, "gara-1");
     expect(text).toContain("gara-1: running");
     expect(text).toContain("tmpl × b #1");
@@ -126,6 +131,19 @@ describe("collaudo status", () => {
       "stopped: collaudo-x handed back; pacing is not implemented",
     );
     expect(text).toContain("apps torn down");
+  });
+
+  test("says not running when the gara is unfinished and no routine drives it", async () => {
+    await seed({});
+    await rm(join(fleet.home(MAIN_SPRITE), "gare", "gara-1", "state.json"));
+    await fleet.registerService(MAIN_SPRITE, {
+      name: "routine-gara-0",
+      cmd: "sleep",
+      args: ["60"],
+    });
+    expect(await status(fleet, "gara-1")).toContain(
+      "gara-1: not running (no routine is driving it)",
+    );
   });
 
   test("says finished once the gara has ended", async () => {

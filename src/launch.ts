@@ -14,6 +14,7 @@ import {
 import { checkout, git, inspectRepo } from "./repo.ts";
 import { buildRunner } from "./runner-build.ts";
 import { listWorkOrders } from "./routine.ts";
+import { routineServiceOf, runningGara } from "./routine-service.ts";
 import type { SkillSource } from "./source.ts";
 
 interface LaunchSecrets {
@@ -137,6 +138,12 @@ export async function launch(options: LaunchOptions): Promise<{
     if (!(await fleet.exists(MAIN_SPRITE))) {
       await fleet.create(MAIN_SPRITE, [MAIN_SPRITE]);
     }
+    const running = await runningGara(fleet);
+    if (running !== null) {
+      throw new GaraError([
+        `${running} is still running on ${MAIN_SPRITE}: launch once it has finished`,
+      ]);
+    }
     await restoreMissingGare(fleet, options.backupDir);
     const taken = await fleet.exec(
       MAIN_SPRITE,
@@ -183,7 +190,7 @@ export async function launch(options: LaunchOptions): Promise<{
       });
       await fleet.setUrlAuth(MAIN_SPRITE, "public");
       await fleet.registerService(MAIN_SPRITE, {
-        name: "routine",
+        name: routineServiceOf(gara.name),
         cmd: "bun",
         args: [index, "routine", gara.name],
       });

@@ -2,6 +2,7 @@ import { basename } from "node:path";
 import { parseObject, readArchive } from "./archive.ts";
 import { readText, type Fleet } from "./fleet.ts";
 import { cantieri, MAIN_SPRITE } from "./gara.ts";
+import { runningGara } from "./routine-service.ts";
 import { parsePhaseRecords } from "./runner.ts";
 
 /** The collaudo line of a cantiere, from its collaudo record. */
@@ -28,7 +29,13 @@ export async function status(fleet: Fleet, name: string): Promise<string> {
     ended,
   } = await readArchive(fleet, name);
 
-  let health = ended ? "finished" : "running";
+  let health = "finished";
+  if (!ended) {
+    health =
+      (await runningGara(fleet)) === name
+        ? "running"
+        : "not running (no routine is driving it)";
+  }
   if (state.error !== null) health = `stopped: ${state.error}`;
   const lines = [
     `${gara.name}: ${health}${meta["torn_down"] === true ? " (apps torn down)" : ""}`,
