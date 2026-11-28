@@ -3,22 +3,11 @@ import type { Subprocess } from "bun";
 import { VARIANTS } from "../reference/variants.ts";
 import { foldStories, type TestResult } from "../src/suite/fold.ts";
 import { runSuite } from "../src/suite/run.ts";
+import { waitUntilServing } from "./harness.ts";
 
 const SUITE_TIMEOUT_MS = 180_000;
 const STORIES = Array.from({ length: 40 }, (_, index) => index + 1);
 const servers: Subprocess[] = [];
-
-async function waitUntilServing(baseUrl: string): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt++) {
-    try {
-      if ((await fetch(baseUrl)).ok) return;
-    } catch {
-      // not listening yet
-    }
-    await Bun.sleep(100);
-  }
-  throw new Error(`${baseUrl} never answered`);
-}
 
 async function judge(variant: string, port: number): Promise<TestResult[]> {
   const server = Bun.spawn(["./reference/serve"], {

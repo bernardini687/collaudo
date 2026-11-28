@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { GaraError, MAIN_SPRITE } from "../src/gara.ts";
-import { FakeMailer, rejection } from "./harness.ts";
+import { FakeMailer, rejection, waitUntilServing } from "./harness.ts";
 import {
   SCAFFOLD,
   SPRITE,
@@ -157,6 +157,29 @@ describe("the collaudo of a finished cantiere", () => {
     );
     expect(await sh(fleet.home(SPRITE), "ls", "secrets")).toBe("");
     expect((await fetch(fleet.urlOf(SPRITE))).status).toBe(502);
+  });
+
+  test("stops a server the phases left on the app's port, so it cannot answer for a fresh clone that does not start", async () => {
+    const { run, archiveDir, appPort } = await rig.setup(SCAFFOLD);
+    const stray = Bun.spawn(
+      [
+        "bun",
+        "-e",
+        `Bun.serve({ port: ${appPort}, fetch: () => new Response("stray") });`,
+      ],
+      { stdout: "ignore", stderr: "ignore" },
+    );
+    try {
+      await waitUntilServing(`http://127.0.0.1:${appPort}/`);
+      await run();
+      expect(await record(archiveDir)).toMatchObject({
+        started: false,
+        last_line: "serve: cannot start (NODE_ENV=production)",
+      });
+      expect(stray.exitCode !== null || stray.signalCode !== null).toBe(true);
+    } finally {
+      stray.kill("SIGKILL");
+    }
   });
 });
 

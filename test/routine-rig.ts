@@ -325,7 +325,7 @@ work_orders: ${workOrders}
         ...(email === undefined ? {} : { email }),
         ...overrides,
       });
-    return { run, archiveDir, scriptPath, fleet, dir, clock };
+    return { run, archiveDir, scriptPath, fleet, dir, clock, appPort };
   }
 
   return { setup };

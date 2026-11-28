@@ -43,15 +43,31 @@ async function answers(fleet: Fleet, sprite: string): Promise<boolean> {
 }
 
 /**
- * Starts `./serve` of a fresh clone and polls `/`; returns the time to answer, or null. It runs in
+ * Kills whatever listens on `port`, and fails if it is still taken. The Sprites have `ss` but not
+ * `lsof`; a developer's machine may have only `lsof`.
+ */
+const freePort = (port: number): string => `
+listening() {
+  if command -v ss >/dev/null; then ss -Htlnp 'sport = :${port}'
+  else lsof -nP -iTCP:${port} -sTCP:LISTEN -Fp | sed 's/^p/pid=/'; fi
+}
+kill -9 $(listening | grep -o 'pid=[0-9]*' | cut -d= -f2) 2>/dev/null
+for _ in $(seq 50); do [ -z "$(listening)" ] && break; sleep 0.1; done
+if [ -n "$(listening)" ]; then echo "port ${port} is still taken: $(listening)" >&2; exit 1; fi
+`;
+
+/**
+ * Starts `./serve` of a fresh clone and polls `/`; returns the time to answer, or null. A server the
+ * phases left running is killed first, so it cannot answer for the clone. The app runs in
  * production mode, since Bun's dev server refuses the Sprite's hostname and that is no mark of quality.
  */
 async function startApp(options: CollaudoOptions): Promise<number | null> {
   const { fleet, sprite, clock } = options;
+  await fleet.removeService(sprite, "app");
   await call(
     fleet,
     sprite,
-    "rm -rf collaudo-app out/serve.log && mkdir -p out && git clone -q cantiere collaudo-app",
+    `${freePort(options.port)}rm -rf collaudo-app out/serve.log && mkdir -p out && git clone -q cantiere collaudo-app`,
   );
   await fleet.registerService(sprite, {
     name: "app",

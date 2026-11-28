@@ -149,3 +149,15 @@ export class FakeMailer implements Mailer {
     return Promise.resolve();
   }
 }
+
+export async function waitUntilServing(baseUrl: string): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    try {
+      if ((await fetch(baseUrl)).ok) return;
+    } catch {
+      // not listening yet
+    }
+    await Bun.sleep(100);
+  }
+  throw new Error(`${baseUrl} never answered`);
+}
