@@ -97,6 +97,19 @@ export const init = (skills: string[], model = "fake-model") => ({
   skills,
 });
 
+/** An assistant message calling tools, each given as a name and its input. */
+export const toolUses = (...calls: [string, Record<string, unknown>][]) => ({
+  type: "assistant",
+  message: {
+    content: calls.map(([name, input], n) => ({
+      type: "tool_use",
+      id: `toolu_${n}`,
+      name,
+      input,
+    })),
+  },
+});
+
 export const rateLimit = (
   five: number,
   seven: number,

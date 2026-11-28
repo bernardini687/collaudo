@@ -70,8 +70,17 @@ const review = {
   },
 };
 
+/** What the finished case's phases called, by work order. */
+const CALLS: Record<number, { skills_called: string[]; subagents: number }> = {
+  1: { skills_called: ["tdd", "code-review"], subagents: 2 },
+  2: { skills_called: ["code-review"], subagents: 0 },
+  3: { skills_called: [], subagents: 0 },
+};
+
 interface Case {
   started: boolean;
+  /** Its phase records keep the skills called; the others predate that. */
+  calls?: boolean;
   orders: number[];
   checkerError?: boolean;
   incident?: boolean;
@@ -93,7 +102,12 @@ async function writeCantiere(dir: string, gara: string, id: string, c: Case) {
     join(record, "phases.jsonl"),
     c.orders
       .flatMap((wo) => [
-        (c.incident ?? false) && wo === 2 ? phase(wo, "timeout") : phase(wo),
+        {
+          ...((c.incident ?? false) && wo === 2
+            ? phase(wo, "timeout")
+            : phase(wo)),
+          ...((c.calls ?? false) ? CALLS[wo] : {}),
+        },
         ...(c.partial === wo
           ? [{ ...phase(wo, "not_run"), phase: "review" }]
           : []),
@@ -154,7 +168,7 @@ export async function writeGara(
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, "gara.yaml"), configFor(name));
   const cases: Record<string, Case> = {
-    finished: { started: true, orders: [1, 2, 3], incident: true },
+    finished: { started: true, orders: [1, 2, 3], incident: true, calls: true },
     dns: { started: false, orders: [1, 2, 3] },
     usage: { started: true, orders: [1, 2] },
     infra: { started: true, orders: [1] },
@@ -165,6 +179,27 @@ export async function writeGara(
   for (const [id, c] of Object.entries(cases)) {
     await writeCantiere(dir, name, id, c);
   }
+  await mkdir(join(dir, "bundles", "a"), { recursive: true });
+  await writeFile(
+    join(dir, "bundles", "a", "manifest.json"),
+    JSON.stringify({
+      skills: Object.fromEntries(
+        ["implement", "tdd", "code-review", "codebase-design"].map((k) => [
+          k,
+          { kind: "built-in" },
+        ]),
+      ),
+      phases: [
+        {
+          name: "implement",
+          prompt: "/implement {work_order}",
+          model: "m",
+          effort: "medium",
+          timeout: "45m",
+        },
+      ],
+    }),
+  );
   await writeFile(
     join(dir, "gara.json"),
     JSON.stringify({

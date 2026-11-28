@@ -26,6 +26,7 @@ import {
   rateLimit,
   rejected,
   result,
+  toolUses,
 } from "./harness.ts";
 
 const WORKFLOW = `
@@ -376,6 +377,32 @@ describe("outcomes", () => {
     expect(first?.flags.empty_diff).toBe(false);
     expect(second?.flags.head_moved).toBe(false);
     expect(second?.flags.unexpected_skills).toEqual([]);
+  });
+
+  test("records each skill the session called and each sub-agent it launched", async () => {
+    await setup([
+      {
+        ...edit("d.txt"),
+        events: [
+          init(["tdd", "code-review"]),
+          toolUses(["Skill", { skill: "tdd" }], ["Bash", { command: "ls" }]),
+          toolUses(
+            ["Skill", { skill: "code-review", args: "since HEAD" }],
+            ["Agent", { description: "Standards review" }],
+            ["Agent", { description: "Spec review" }],
+          ),
+          result("ok"),
+        ],
+      },
+      { events: ok() },
+      { events: ok() },
+    ]);
+    await run();
+    const [first, second] = await records();
+    expect(first?.skills_called).toEqual(["tdd", "code-review"]);
+    expect(first?.subagents).toBe(2);
+    expect(second?.skills_called).toEqual([]);
+    expect(second?.subagents).toBe(0);
   });
 });
 

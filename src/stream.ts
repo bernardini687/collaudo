@@ -14,6 +14,10 @@ export interface Reading {
 export interface Session {
   model: string | undefined;
   skills: string[];
+  /** Each call of the Skill tool, by skill, in order. */
+  skillCalls: string[];
+  /** Sub-agents the session launched. */
+  subagents: number;
   results: number;
   turns: number;
   summary: string;
@@ -66,6 +70,8 @@ export function summarise(transcript: string): Session {
   const session: Session = {
     model: undefined,
     skills: [],
+    skillCalls: [],
+    subagents: 0,
     results: 0,
     turns: 0,
     summary: "",
@@ -91,6 +97,18 @@ export function summarise(transcript: string): Session {
       session.skills = list(event["skills"]).filter(
         (s): s is string => typeof s === "string",
       );
+    } else if (type === "assistant" && isObj(event["message"])) {
+      for (const block of list(event["message"]["content"])) {
+        if (!isObj(block) || block["type"] !== "tool_use") continue;
+        const input = isObj(block["input"]) ? block["input"] : {};
+        const skill = str(input["skill"]);
+        if (block["name"] === "Skill" && skill !== undefined) {
+          session.skillCalls.push(skill);
+        }
+        if (block["name"] === "Agent" || block["name"] === "Task") {
+          session.subagents += 1;
+        }
+      }
     } else if (type === "rate_limit_event") {
       const info = event["rate_limit_info"];
       if (!isObj(info)) continue;

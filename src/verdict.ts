@@ -10,7 +10,7 @@ import {
   scaffoldRepo,
   workOrderNumber,
 } from "./gara.ts";
-import type { PhaseRecord } from "./runner.ts";
+import { type PhaseRecord, readManifest } from "./runner.ts";
 import type { StoryVerdict } from "./suite/fold.ts";
 import { CHECKS } from "./suite/tests.ts";
 import { isObj, isStrList } from "./workflow.ts";
@@ -41,6 +41,15 @@ interface Work {
   state: "clean" | "incident" | "not_run";
 }
 
+/** How one phase of the workflow used its skills, over the work orders it ran on. */
+interface PhaseSkills {
+  phase: string;
+  workOrders: number;
+  /** Each skill the phase called, and on how many of its work orders. */
+  calls: { skill: string; workOrders: number }[];
+  subagents: number;
+}
+
 export interface Certificate {
   id: string;
   repetition: number;
@@ -56,6 +65,12 @@ export interface Certificate {
   storiesPassed: number;
   stories: (StoryVerdict & { name: string })[];
   works: Work[];
+  /** Null when the phase records predate keeping skill calls. */
+  skills: {
+    phases: PhaseSkills[];
+    /** The workflow's skills no phase called or was started with; null when they can't be told. */
+    neverCalled: string[] | null;
+  } | null;
   harness: string;
   toolchain: string;
   /** Why the cantiere didn't finish; null when it did. */
@@ -298,6 +313,61 @@ const toolchainOf = (p: Provisioning): string => {
   return tools.length === 0 ? "unknown" : tools.join(" · ");
 };
 
+/** The workflow's skills, and those its phases are started with, from its archived bundle. */
+async function workflowSkills(
+  dir: string,
+  workflow: string,
+): Promise<{ skills: string[]; prompted: string[] } | null> {
+  try {
+    const { phases, skills } = await readManifest(
+      join(dir, "bundles", workflow),
+    );
+    const prompted = phases.flatMap(
+      (p) => /^\/(?<skill>[\w-]+)/u.exec(p.prompt)?.groups?.["skill"] ?? [],
+    );
+    return { skills, prompted };
+  } catch {
+    return null;
+  }
+}
+
+function skillsOf(
+  phases: PhaseRecord[],
+  workflow: { skills: string[]; prompted: string[] } | null,
+): Certificate["skills"] {
+  const ran = phases.filter((p) => p.outcome !== "not_run");
+  if (!ran.some((p) => p.skills_called !== undefined)) return null;
+  const byPhase = [...Map.groupBy(ran, (p) => p.phase)].map(
+    ([phase, records]): PhaseSkills => {
+      const orders = new Map<string, Set<string>>();
+      for (const r of records) {
+        for (const skill of r.skills_called ?? []) {
+          orders.set(skill, (orders.get(skill) ?? new Set()).add(r.work_order));
+        }
+      }
+      return {
+        phase,
+        workOrders: new Set(records.map((r) => r.work_order)).size,
+        calls: [...orders].map(([skill, wos]) => ({
+          skill,
+          workOrders: wos.size,
+        })),
+        subagents: records.reduce((sum, r) => sum + (r.subagents ?? 0), 0),
+      };
+    },
+  );
+  const called = new Set(ran.flatMap((p) => p.skills_called ?? []));
+  return {
+    phases: byPhase,
+    neverCalled:
+      workflow === null
+        ? null
+        : workflow.skills.filter(
+            (s) => !called.has(s) && !workflow.prompted.includes(s),
+          ),
+  };
+}
+
 async function certificate(
   dir: string,
   gara: Gara,
@@ -305,10 +375,11 @@ async function certificate(
   meta: Meta,
 ): Promise<Certificate> {
   const record = join(dir, "cantieri", cantiere.id);
-  const [provisioning, collaudo, phases] = await Promise.all([
+  const [provisioning, collaudo, phases, workflow] = await Promise.all([
     readJson(join(record, "provisioning.json")),
     readJson(join(record, "collaudo.json")),
     readPhases(join(record, "phases.jsonl")),
+    workflowSkills(dir, cantiere.workflow),
   ]);
   if (!isProvisioning(provisioning) || !isCollaudo(collaudo)) {
     throw new Error(`archive: the records of ${cantiere.id} are malformed`);
@@ -397,6 +468,7 @@ async function certificate(
       name: storyNames.get(s.story) ?? `story ${s.story}`,
     })),
     works,
+    skills: skillsOf(phases, workflow),
     harness: harnessOf(phases),
     toolchain: toolchainOf(provisioning),
     note: noteParts.length === 0 ? null : noteParts.join(" "),

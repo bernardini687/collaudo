@@ -110,6 +110,35 @@ describe("verdict", () => {
     expect(gaugePercent(0)).toBe(2);
   });
 
+  test("section IV shows which skills each phase called, and the workflow's skills never called", async () => {
+    const g = await verdict(join(root, "fixture"));
+    const by = (id: string) =>
+      g.certificates.find((c) => c.template.name === id);
+    expect(by("finished")?.skills).toEqual({
+      phases: [
+        {
+          phase: "implement",
+          workOrders: 3,
+          calls: [
+            { skill: "tdd", workOrders: 1 },
+            { skill: "code-review", workOrders: 2 },
+          ],
+          subagents: 2,
+        },
+      ],
+      neverCalled: ["codebase-design"],
+    });
+    expect(by("usage")?.skills).toBeNull();
+
+    const page = await get("/gare/fixture/fixture-finished-a-1");
+    expect(page.text).toContain(
+      "<b>implement</b> tdd in 1 of 3 work orders · code-review in 2 of 3 work orders · 2 sub-agents",
+    );
+    expect(page.text).toContain("never called: codebase-design");
+    const older = await get("/gare/fixture/fixture-usage-a-1");
+    expect(older.text).not.toContain("Skills called");
+  });
+
   test("the works squares and incidents", async () => {
     const g = await verdict(join(root, "fixture"));
     const states = (id: string) =>

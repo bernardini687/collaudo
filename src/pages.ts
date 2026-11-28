@@ -3,6 +3,7 @@ import {
   addedLines,
   type Certificate,
   type GaraVerdict,
+  plural,
   round,
   sealGeometry,
   STORY_COUNT,
@@ -313,8 +314,39 @@ function costSection(c: Certificate): string {
   return section(
     "IV",
     "Cost of the works",
-    `<span class="k">Spent</span>${figs}${incidents}`,
+    `<span class="k">Spent</span>${figs}${skillsRow(c)}${incidents}`,
   );
+}
+
+const of = (n: number, total: number): string =>
+  `${n} of ${plural(total, "work order")}`;
+
+/** Which skills each phase called, so a workflow's steps an agent skipped show. */
+function skillsRow(c: Certificate): string {
+  if (c.skills === null) return "";
+  const lines = c.skills.phases.map(
+    ({ phase, workOrders, calls, subagents }) => {
+      const used =
+        calls.length === 0
+          ? `<span class="muted">no skill called in ${plural(workOrders, "work order")}</span>`
+          : calls
+              .map(
+                (call) =>
+                  `${esc(call.skill)} in ${of(call.workOrders, workOrders)}`,
+              )
+              .join(" · ");
+      const agents =
+        subagents === 0 ? "" : ` · ${plural(subagents, "sub-agent")}`;
+      return `<div><b>${esc(phase)}</b> ${used}${agents}</div>`;
+    },
+  );
+  const never = c.skills.neverCalled ?? [];
+  if (never.length > 0) {
+    lines.push(
+      `<div class="muted">never called: ${never.map((s) => esc(s)).join(", ")}</div>`,
+    );
+  }
+  return `<span class="k">Skills called</span><div class="skills">${lines.join("")}</div>`;
 }
 
 export const garaHref = (g: GaraVerdict): string =>

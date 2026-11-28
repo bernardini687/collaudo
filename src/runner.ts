@@ -48,6 +48,10 @@ export interface PhaseRecord {
   diff_stat: string;
   wall_ms: number;
   turns: number;
+  /** Each call of the Skill tool, in order; absent from records made before it was kept. */
+  skills_called?: string[];
+  /** Sub-agents the session launched; absent from records made before it was kept. */
+  subagents?: number;
   tokens: Record<string, unknown>;
   five_hour: { first: number | null; last: number | null };
   seven_day_last: number | null;
@@ -472,6 +476,8 @@ async function runPhases(options: RunnerOptions): Promise<DoneMarker> {
       diff_stat: diffStat,
       wall_ms: wall,
       turns: session.turns,
+      skills_called: session.skillCalls,
+      subagents: session.subagents,
       tokens: session.tokens,
       ...usage(reading, session.fiveHourFirst ?? fiveBefore),
       harness_version: version,
