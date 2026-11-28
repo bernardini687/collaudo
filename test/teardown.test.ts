@@ -148,5 +148,13 @@ describe("collaudo teardown --all", () => {
     await writeFile(backupDir, "a file where the backup folder goes");
     await rejection(teardownAll(fleet, { backupDir }));
     expect(fleet.names()).toHaveLength(4);
+    expect(JSON.parse(await archive("gara.json"))).toEqual(META);
+  });
+
+  test("passes over anything under gare/ that isn't a gara", async () => {
+    await fleet.push(MAIN_SPRITE, await seedMeta({}), "gare/stray.json");
+    await mkdir(join(fleet.home(MAIN_SPRITE), "gare", "half-restored"));
+    await teardownAll(fleet, { backupDir });
+    expect(fleet.names()).toEqual([]);
   });
 });

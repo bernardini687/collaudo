@@ -1,10 +1,16 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Archive, readArchive } from "./archive.ts";
-import { backUpGare, gareOnMain } from "./backup.ts";
+import { type Archive, listGare, readArchive } from "./archive.ts";
+import { backUpGare } from "./backup.ts";
 import type { Fleet } from "./fleet.ts";
 import { cantieri, MAIN_SPRITE } from "./gara.ts";
+
+interface TeardownOptions {
+  /** The local backup the gare are added to. */
+  backupDir: string;
+  force?: boolean;
+}
 
 /**
  * Destroys a gara's workers once hand QA is over, marks the gara "apps torn down" in its archive,
@@ -14,69 +20,65 @@ import { cantieri, MAIN_SPRITE } from "./gara.ts";
 export async function teardown(
   fleet: Fleet,
   name: string,
-  options: { backupDir: string; force?: boolean },
+  options: TeardownOptions,
 ): Promise<string[]> {
   const archive = await readArchive(fleet, name);
-  if (running(archive) && options.force !== true) {
-    throw new Error(
-      `${name} is still running: its workers are being driven. Wait for it, or pass --force`,
-    );
-  }
+  refuseRunning([archive], options);
   const destroyed: string[] = [];
   for (const { sprite: worker } of cantieri(archive.gara)) {
     if (worker === MAIN_SPRITE || !(await fleet.exists(worker))) continue;
     await fleet.destroy(worker);
     destroyed.push(worker);
   }
-  await markTornDown(fleet, archive);
+  const local = await mkdtemp(join(tmpdir(), "collaudo-teardown-"));
+  try {
+    const file = join(local, "gara.json");
+    await writeTornDown(file, archive);
+    await fleet.push(MAIN_SPRITE, file, `${archive.dir}/gara.json`);
+  } finally {
+    await rm(local, { recursive: true, force: true });
+  }
   await backUpGare(fleet, options.backupDir);
   return destroyed;
 }
 
 /**
- * Marks every gara torn down, adds them all to the local backup, then destroys every `collaudo-`
- * Sprite, the main one last. A failed backup destroys nothing.
+ * Adds every gara to the local backup, marked torn down there, then destroys every `collaudo-`
+ * Sprite, the main one last. A failed backup destroys nothing and marks nothing.
  */
 export async function teardownAll(
   fleet: Fleet,
-  options: { backupDir: string; force?: boolean },
+  options: TeardownOptions,
 ): Promise<string[]> {
   if (await fleet.exists(MAIN_SPRITE)) {
     const archives = await Promise.all(
-      (await gareOnMain(fleet)).map((name) => readArchive(fleet, name)),
+      (await listGare(fleet)).map((name) => readArchive(fleet, name)),
     );
-    const live = archives.filter((archive) => running(archive));
-    if (live.length > 0 && options.force !== true) {
-      throw new Error(
-        `${live.map((a) => a.gara.name).join(", ")} still running: wait for it, or pass --force`,
+    refuseRunning(archives, options);
+    await backUpGare(fleet, options.backupDir);
+    for (const archive of archives) {
+      await writeTornDown(
+        join(options.backupDir, archive.gara.name, "gara.json"),
+        archive,
       );
     }
-    for (const archive of archives) await markTornDown(fleet, archive);
-    await backUpGare(fleet, options.backupDir);
   }
-  const sprites = (await fleet.list()).toSorted(
-    (a, b) => Number(a === MAIN_SPRITE) - Number(b === MAIN_SPRITE),
-  );
-  for (const sprite of sprites) await fleet.destroy(sprite);
+  const sprites = await fleet.list();
+  const workers = sprites.filter((sprite) => sprite !== MAIN_SPRITE);
+  for (const worker of workers) await fleet.destroy(worker);
+  if (sprites.includes(MAIN_SPRITE)) await fleet.destroy(MAIN_SPRITE);
   return sprites;
 }
 
-const running = ({ ended, state }: Archive): boolean =>
-  !ended && state.error === null;
-
-async function markTornDown(
-  fleet: Fleet,
-  { dir, meta }: Archive,
-): Promise<void> {
-  const local = await mkdtemp(join(tmpdir(), "collaudo-teardown-"));
-  try {
-    const file = join(local, "gara.json");
-    await Bun.write(
-      file,
-      `${JSON.stringify({ ...meta, torn_down: true }, null, 2)}\n`,
-    );
-    await fleet.push(MAIN_SPRITE, file, `${dir}/gara.json`);
-  } finally {
-    await rm(local, { recursive: true, force: true });
-  }
+function refuseRunning(archives: Archive[], options: TeardownOptions): void {
+  const live = archives.filter(
+    ({ ended, state }) => !ended && state.error === null,
+  );
+  if (live.length === 0 || options.force === true) return;
+  throw new Error(
+    `${live.map((a) => a.gara.name).join(", ")} still running: its workers are being driven. Wait for it, or pass --force`,
+  );
 }
+
+const writeTornDown = (file: string, { meta }: Archive) =>
+  Bun.write(file, `${JSON.stringify({ ...meta, torn_down: true }, null, 2)}\n`);

@@ -13,4 +13,15 @@ describe("gara command flags", () => {
       ),
     ).toMatch(/--sprites-token-file needs a file/u);
   });
+
+  test("teardown takes a gara or --all, never both", async () => {
+    expect(await failure(garaCommand(["teardown", "gara-1", "--all"]))).toMatch(
+      /Usage/u,
+    );
+    expect(
+      await failure(
+        garaCommand(["teardown", "--force", "--all", "--sprites-token-file"]),
+      ),
+    ).toMatch(/--sprites-token-file needs a file/u);
+  });
 });

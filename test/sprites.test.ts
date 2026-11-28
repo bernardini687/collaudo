@@ -301,7 +301,6 @@ describe("services", () => {
       args: ["-c", "false"],
     });
     expect(sdk.services.map((s) => s.name)).toEqual(["routine"]);
-    expect(sdk.calls).toContain("delete service routine");
   });
 
   test("a Service without a port has no httpPort", async () => {

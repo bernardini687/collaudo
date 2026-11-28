@@ -28,10 +28,8 @@ export async function garaCommand(args: string[]): Promise<boolean> {
   ) {
     return false;
   }
-  const all = command === "teardown" && target === "--all";
-  if (target === undefined || (target.startsWith("--") && !all)) {
-    throw new Error(`Usage: ${GARA_USAGE}`);
-  }
+  const usage = new Error(`Usage: ${GARA_USAGE}`);
+  const named = target !== undefined && !target.startsWith("--");
   const flag = (name: string, fallback: string): string => {
     const at = args.indexOf(`--${name}`);
     if (at === -1) return join(SECRETS, fallback);
@@ -46,6 +44,20 @@ export async function garaCommand(args: string[]): Promise<boolean> {
     Bun.file(spritesTokenFile)
       .text()
       .then((token) => spritesFleet({ token: token.trim() }));
+  const teardownOptions = () => ({
+    backupDir: BACKUP_DIR,
+    force: args.includes("--force"),
+  });
+
+  if (command === "teardown" && args.includes("--all")) {
+    if (named) throw usage;
+    const destroyed = await teardownAll(await fleet(), teardownOptions());
+    console.log(
+      `${destroyed.length} Sprites destroyed, the main one included; gare backed up to ${BACKUP_DIR}`,
+    );
+    return true;
+  }
+  if (target === undefined || !named) throw usage;
 
   switch (command) {
     case "launch": {
@@ -70,18 +82,11 @@ export async function garaCommand(args: string[]): Promise<boolean> {
       process.stdout.write(await status(await fleet(), target));
       return true;
     case "teardown": {
-      const options = {
-        backupDir: BACKUP_DIR,
-        force: args.includes("--force"),
-      };
-      if (all) {
-        const destroyed = await teardownAll(await fleet(), options);
-        console.log(
-          `${destroyed.length} Sprites destroyed, the main one included; gare backed up to ${BACKUP_DIR}`,
-        );
-        return true;
-      }
-      const destroyed = await teardown(await fleet(), target, options);
+      const destroyed = await teardown(
+        await fleet(),
+        target,
+        teardownOptions(),
+      );
       console.log(
         `${target}: ${destroyed.length} workers destroyed, apps torn down; gare backed up to ${BACKUP_DIR}`,
       );

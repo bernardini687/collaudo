@@ -1,4 +1,4 @@
-import { readText, type Fleet } from "./fleet.ts";
+import { call, readText, type Fleet } from "./fleet.ts";
 import { archiveDirOf, type Gara, MAIN_SPRITE, parseGara } from "./gara.ts";
 import { parseState, type RoutineState } from "./routine-state.ts";
 import { isObj } from "./workflow.ts";
@@ -44,4 +44,14 @@ export async function readArchive(
     state: parseState(stateText ?? "{}"),
     ended: (meta["ended_at"] ?? null) !== null,
   };
+}
+
+/** Every gara on the main Sprite: each folder under `gare/` that holds a gara config. */
+export async function listGare(fleet: Fleet): Promise<string[]> {
+  const out = await call(
+    fleet,
+    MAIN_SPRITE,
+    'shopt -s nullglob; for dir in gare/*/; do if [ -f "$dir/gara.yaml" ]; then basename "$dir"; fi; done',
+  );
+  return out.split("\n").filter((name) => name !== "");
 }
