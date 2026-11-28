@@ -12,12 +12,15 @@ export const TESTS: SuiteTest[] = [];
 
 type Check = Pick<SuiteTest, "story" | "workOrder" | "name">;
 
+/** How long `./serve` of a fresh clone has for `/` to answer, install and build included. */
+export const START_BUDGET_MS = 60_000;
+
 /** What the collaudo checks itself, outside the browser; its results join the suite's. */
 export const OUTSIDE_CHECKS = {
   start: {
     story: 4,
     workOrder: 1,
-    name: "the app answers within 60 seconds of ./serve, install and build included",
+    name: `the app answers within ${START_BUDGET_MS / 1000} seconds of ./serve, install and build included`,
   },
   reach: {
     story: 2,

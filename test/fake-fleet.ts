@@ -25,7 +25,7 @@ interface FakeSprite {
   wedged: boolean;
 }
 
-/** Stops a Service and whatever it started, as a Sprite does. */
+/** Stops a process and whatever it started, as a Sprite does. */
 function killGroup(proc: Bun.Subprocess): void {
   try {
     process.kill(-proc.pid, "SIGKILL");
@@ -182,11 +182,7 @@ export class FakeFleet implements Fleet {
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
-      try {
-        process.kill(-proc.pid, "SIGKILL");
-      } catch {
-        // Already gone.
-      }
+      killGroup(proc);
     }, options.timeoutMs);
     const [stdout, stderr, code] = await Promise.all([
       new Response(proc.stdout).text(),

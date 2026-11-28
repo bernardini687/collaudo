@@ -6,7 +6,7 @@ import { writeJson } from "./json-file.ts";
 import type { Gate } from "./pacing.ts";
 import { foldGrid, type TestResult } from "./suite/fold.ts";
 import { isObj } from "./workflow.ts";
-import { CHECKS, OUTSIDE_CHECKS } from "./suite/tests.ts";
+import { CHECKS, OUTSIDE_CHECKS, START_BUDGET_MS } from "./suite/tests.ts";
 
 export interface Clock {
   now(): number;
@@ -31,7 +31,6 @@ export interface CollaudoOptions {
 const SUITE_FILE = `${dirname(WORKER_MODULES)}/suite.js`;
 const SUITE_OUT = "out/suite-results.json";
 const SUITE_MS = 30 * 60_000;
-const START_BUDGET_MS = 60_000;
 /** Covers registering the Service; the watcher's own verdict normally comes first. */
 const START_SLACK_MS = 15_000;
 const REACH_TRIES = 3;
@@ -155,10 +154,13 @@ async function runSuiteOnWorker(
     `bun ${SUITE_FILE} http://localhost:${options.port} --out ${SUITE_OUT}`,
     SUITE_MS,
   );
-  const local = join(options.recordDir, "suite-results.json");
-  await fleet.pull(sprite, SUITE_OUT, local);
-  await call(fleet, sprite, `rm -f ${SUITE_FILE} ${SUITE_OUT}`);
-  const parsed: unknown = await Bun.file(local).json();
+  const text = await call(
+    fleet,
+    sprite,
+    `cat ${SUITE_OUT} && rm -f ${SUITE_FILE} ${SUITE_OUT}`,
+  );
+  await Bun.write(join(options.recordDir, "suite-results.json"), text);
+  const parsed: unknown = JSON.parse(text);
   if (
     !Array.isArray(parsed) ||
     !parsed.every((r: unknown) => isTestResult(r))

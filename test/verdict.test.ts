@@ -7,7 +7,7 @@ import { pagesHandler } from "../src/serve.ts";
 import { CHECKS } from "../src/suite/tests.ts";
 import { sealGeometry, STORY_COUNT, verdict } from "../src/verdict.ts";
 import { isObj } from "../src/workflow.ts";
-import { CASES, writeGara } from "./archive-fixture.ts";
+import { CASES, PASSED, writeGara } from "./archive-fixture.ts";
 
 let root = "";
 beforeAll(async () => {
@@ -53,16 +53,13 @@ describe("verdict", () => {
     expect(by["infra"]?.note).toContain("Stopped by infrastructure failure");
     expect(by["silent"]?.note).toContain("cause not recorded");
 
-    const all = new Set(
-      CHECKS.filter((t) => t.workOrder <= 3).map((t) => t.story),
-    ).size;
-    expect(passed("finished")).toBe(all);
-    expect(passed("cherr")).toBe(all);
+    expect(passed("finished")).toBe(PASSED);
+    expect(passed("cherr")).toBe(PASSED);
     expect(passed("dns")).toBe(0);
     expect(passed("stopdns")).toBe(0);
     expect(passed("usage")).toBeGreaterThan(passed("infra"));
     expect(passed("infra")).toBeGreaterThan(0);
-    expect(passed("usage")).toBeLessThan(all);
+    expect(passed("usage")).toBeLessThan(PASSED);
   });
 
   test("lists the certificates in the order the gara ran them, else in grid order", async () => {
@@ -154,10 +151,7 @@ describe("verdict", () => {
   test("stories passed counts accepted stories", async () => {
     const g = await verdict(join(root, "fixture"));
     const c = g.certificates.find((x) => x.template.name === "finished");
-    const expected = new Set(
-      CHECKS.filter((t) => t.workOrder <= 3).map((t) => t.story),
-    ).size;
-    expect(c?.storiesPassed).toBe(expected);
+    expect(c?.storiesPassed).toBe(PASSED);
   });
 });
 

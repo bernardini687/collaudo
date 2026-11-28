@@ -15,13 +15,15 @@ export async function installBrowser(
   sprite: string,
   nodeModulesDir: string,
 ): Promise<void> {
-  for (const name of PACKAGES) {
-    await fleet.push(
-      sprite,
-      join(nodeModulesDir, name),
-      `${WORKER_MODULES}/${name}`,
-    );
-  }
+  await Promise.all(
+    PACKAGES.map((name) =>
+      fleet.push(
+        sprite,
+        join(nodeModulesDir, name),
+        `${WORKER_MODULES}/${name}`,
+      ),
+    ),
+  );
   await call(
     fleet,
     sprite,

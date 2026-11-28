@@ -1,4 +1,5 @@
 import { esc } from "./html.ts";
+import { START_BUDGET_MS } from "./suite/tests.ts";
 import {
   addedLines,
   type Certificate,
@@ -199,11 +200,11 @@ const section = (numeral: string, title: string, body: string): string =>
   `<div class="sec"><h3><span class="rn">${numeral}</span>${title}</h3><div class="kv">${body}</div></div>`;
 
 const GAUGE_FLOOR_MS = 100;
-const START_BUDGET_MS = 60_000;
+const BUDGET = `${START_BUDGET_MS / 1000}s`;
 
 /**
  * Where a start time falls on the gauge, in percent. The scale is logarithmic from 0.1 s to the
- * 60 s allowed: most apps answer in a second or two, which a linear scale would leave empty.
+ * budget allowed: most apps answer in a second or two, which a linear scale would leave empty.
  */
 export function gaugePercent(ms: number): number {
   const decades = Math.log10(START_BUDGET_MS / GAUGE_FLOOR_MS);
@@ -225,7 +226,7 @@ function startSection(c: Certificate): string {
   const ms = Number(start.ms);
   const seconds = startSeconds(ms);
   const body = start.started
-    ? `<div class="gauge" title="answered after ${seconds} of the 60s allowed; ticks at 1s and 10s"><i style="width:${gaugePercent(ms).toFixed(2)}%"></i>${GAUGE_TICKS}</div><span>${seconds} <span class="muted">of 60s</span></span>`
+    ? `<div class="gauge" title="answered after ${seconds} of the ${BUDGET} allowed; ticks at 1s and 10s"><i style="width:${gaugePercent(ms).toFixed(2)}%"></i>${GAUGE_TICKS}</div><span>${seconds} <span class="muted">of ${BUDGET}</span></span>`
     : `<div class="gauge dns"><i></i></div><span class="mono" style="color:var(--dns)">${start.lastLine === null ? "no output" : esc(start.lastLine)}</span>`;
   return section(
     "I",
@@ -318,9 +319,6 @@ function costSection(c: Certificate): string {
   );
 }
 
-const of = (n: number, total: number): string =>
-  `${n} of ${plural(total, "work order")}`;
-
 /** Which skills each phase called, so a workflow's steps an agent skipped show. */
 function skillsRow(c: Certificate): string {
   if (c.skills === null) return "";
@@ -332,7 +330,7 @@ function skillsRow(c: Certificate): string {
           : calls
               .map(
                 (call) =>
-                  `${esc(call.skill)} in ${of(call.workOrders, workOrders)}`,
+                  `${esc(call.skill)} in ${call.workOrders} of ${plural(workOrders, "work order")}`,
               )
               .join(" · ");
       const agents =
@@ -340,13 +338,13 @@ function skillsRow(c: Certificate): string {
       return `<div><b>${esc(phase)}</b> ${used}${agents}</div>`;
     },
   );
-  const never = c.skills.neverCalled ?? [];
+  const never = c.skills.neverCalled;
   if (never.length > 0) {
     lines.push(
       `<div class="muted">never called: ${never.map((s) => esc(s)).join(", ")}</div>`,
     );
   }
-  return `<span class="k">Skills called</span><div class="skills">${lines.join("")}</div>`;
+  return `<span class="k">Skills called</span><div>${lines.join("")}</div>`;
 }
 
 export const garaHref = (g: GaraVerdict): string =>
@@ -444,7 +442,7 @@ export function judgesPage(commit: string): string {
 <h1>How Mr. Collaudo judges</h1>
 <p class="muted">Collaudo <span class="mono">@${esc(commit)}</span></p>
 <h2>The collaudo</h2>
-<p>Each cantiere's app is started from a fresh clone with <code>./serve</code> and must answer within 60 seconds. A hidden suite of ${STORY_COUNT} stories, written from the blueprint and never shown to any agent, then judges it from the outside. A shared checker measures what the impresa added, runs the repo's own tests and has a reviewer score the code against a fixed rubric.</p>
+<p>Each cantiere's app is started from a fresh clone with <code>./serve</code> and must answer within ${START_BUDGET_MS / 1000} seconds. A hidden suite of ${STORY_COUNT} stories, written from the blueprint and never shown to any agent, then judges it from the outside. A shared checker measures what the impresa added, runs the repo's own tests and has a reviewer score the code against a fixed rubric.</p>
 <h2>The verdict words</h2>
 <p><b>COLLAUDATO</b>: every work order in scope was attempted and the app started. <b>DID NOT START</b>: the app never answered. <b>STOPPED</b>: not every work order was attempted, because shared usage ran out or the machine failed. What a stopped cantiere built is still judged.</p>
 <h2>What the results don't say</h2>

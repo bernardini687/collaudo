@@ -34,6 +34,9 @@ export const isObj = (v: unknown): v is Obj =>
 const isStr = (v: unknown): v is string => typeof v === "string";
 export const isStrList = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((item) => isStr(item));
+/** The skill a phase prompt starts with, as in `/implement …`. */
+export const promptSkill = (prompt: string): string | undefined =>
+  /^\/([\w-]+)/u.exec(prompt)?.[1];
 const isEffort = (v: unknown): v is Phase["effort"] =>
   EFFORTS.some((e) => e === v);
 
@@ -140,7 +143,7 @@ function checkPhase(
     }
   }
   if (isStr(prompt)) {
-    const skill = /^\/([\w-]+)/u.exec(prompt)?.[1];
+    const skill = promptSkill(prompt);
     if (skill !== undefined && !(skill in skills)) {
       problems.push(
         `${at}.prompt: /${skill} is neither listed in skills nor built in`,

@@ -12,8 +12,8 @@ import {
 } from "./gara.ts";
 import { type PhaseRecord, readManifest } from "./runner.ts";
 import type { StoryVerdict } from "./suite/fold.ts";
-import { CHECKS } from "./suite/tests.ts";
-import { isObj, isStrList } from "./workflow.ts";
+import { CHECKS, START_BUDGET_MS } from "./suite/tests.ts";
+import { isObj, isStrList, promptSkill } from "./workflow.ts";
 
 const storyNames = new Map<number, string>();
 for (const t of CHECKS)
@@ -68,8 +68,8 @@ export interface Certificate {
   /** Null when the phase records predate keeping skill calls. */
   skills: {
     phases: PhaseSkills[];
-    /** The workflow's skills no phase called or was started with; null when they can't be told. */
-    neverCalled: string[] | null;
+    /** The workflow's skills no phase called or was started with; none when they can't be told. */
+    neverCalled: string[];
   } | null;
   harness: string;
   toolchain: string;
@@ -315,27 +315,25 @@ const toolchainOf = (p: Provisioning): string => {
   return tools.length === 0 ? "unknown" : tools.join(" · ");
 };
 
-/** The workflow's skills, and those its phases are started with, from its archived bundle. */
+/** The workflow's skills, less those its phases are started with, from its archived bundle. */
 async function workflowSkills(
   dir: string,
   workflow: string,
-): Promise<{ skills: string[]; prompted: string[] } | null> {
+): Promise<string[]> {
   try {
     const { phases, skills } = await readManifest(
       join(dir, "bundles", workflow),
     );
-    const prompted = phases.flatMap(
-      (p) => /^\/(?<skill>[\w-]+)/u.exec(p.prompt)?.groups?.["skill"] ?? [],
-    );
-    return { skills, prompted };
+    const prompted = new Set(phases.map((p) => promptSkill(p.prompt)));
+    return skills.filter((s) => !prompted.has(s));
   } catch {
-    return null;
+    return [];
   }
 }
 
 function skillsOf(
   phases: PhaseRecord[],
-  workflow: { skills: string[]; prompted: string[] } | null,
+  unprompted: string[],
 ): Certificate["skills"] {
   const ran = phases.filter((p) => p.outcome !== "not_run");
   if (!ran.some((p) => p.skills_called !== undefined)) return null;
@@ -361,12 +359,7 @@ function skillsOf(
   const called = new Set(ran.flatMap((p) => p.skills_called ?? []));
   return {
     phases: byPhase,
-    neverCalled:
-      workflow === null
-        ? null
-        : workflow.skills.filter(
-            (s) => !called.has(s) && !workflow.prompted.includes(s),
-          ),
+    neverCalled: unprompted.filter((s) => !called.has(s)),
   };
 }
 
@@ -377,7 +370,7 @@ async function certificate(
   meta: Meta,
 ): Promise<Certificate> {
   const record = join(dir, "cantieri", cantiere.id);
-  const [provisioning, collaudo, phases, workflow] = await Promise.all([
+  const [provisioning, collaudo, phases, unprompted] = await Promise.all([
     readJson(join(record, "provisioning.json")),
     readJson(join(record, "collaudo.json")),
     readPhases(join(record, "phases.jsonl")),
@@ -442,7 +435,7 @@ async function certificate(
   }
   if (!started)
     noteParts.push(
-      "The app did not answer within 60 s under the start convention.",
+      `The app did not answer within ${START_BUDGET_MS / 1000} s under the start convention.`,
     );
 
   const fiveHour = phases.reduce((sum, p) => {
@@ -473,7 +466,7 @@ async function certificate(
       name: storyNames.get(s.story) ?? `story ${s.story}`,
     })),
     works,
-    skills: skillsOf(phases, workflow),
+    skills: skillsOf(phases, unprompted),
     harness: harnessOf(phases),
     toolchain: toolchainOf(provisioning),
     note: noteParts.length === 0 ? null : noteParts.join(" "),

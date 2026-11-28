@@ -160,6 +160,7 @@ export interface CollaudoRecord {
   last_line: string | null;
   results: { story: number; name: string; passed: boolean; error?: string }[];
   stories: { story: number; state: string; result: string | null }[];
+  url_public?: boolean;
 }
 
 const isRecord = (v: unknown): v is CollaudoRecord =>

@@ -174,11 +174,7 @@ describe("the collaudo of a finished cantiere", () => {
     };
     await run();
     expect(sets).toBe(2);
-    expect(
-      await readJson(
-        join(archiveDir, "cantieri", "gara-1-tmpl-b-1", "collaudo.json"),
-      ),
-    ).toMatchObject({ url_public: true });
+    expect(await record(archiveDir)).toMatchObject({ url_public: true });
   });
 
   test("records a URL that never opened to the public, after setting it twice", async () => {
@@ -190,11 +186,7 @@ describe("the collaudo of a finished cantiere", () => {
     };
     await run();
     expect(sets).toBe(2);
-    expect(
-      await readJson(
-        join(archiveDir, "cantieri", "gara-1-tmpl-b-1", "collaudo.json"),
-      ),
-    ).toMatchObject({ url_public: false });
+    expect(await record(archiveDir)).toMatchObject({ url_public: false });
   });
 
   test("stops a server the phases left on the app's port, so it cannot answer for a fresh clone that does not start", async () => {
