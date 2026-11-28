@@ -74,13 +74,7 @@ function fakeSdk(home: string) {
       },
       readFile: (path: string) => readFile(resolveIn(path)),
     }),
-    listServices: () =>
-      Promise.resolve(
-        services.map((s) => ({
-          name: s.name,
-          ...(s.state === undefined ? {} : { state: s.state }),
-        })),
-      ),
+    listServices: () => Promise.resolve(services),
     deleteService(service: string) {
       calls.push(`delete service ${service}`);
       services.splice(

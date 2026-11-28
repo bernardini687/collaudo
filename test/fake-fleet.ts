@@ -8,6 +8,7 @@ import {
   CALL_MS,
 } from "../src/fleet.ts";
 import { MAIN_SPRITE, SPRITE_PREFIX } from "../src/gara.ts";
+import { routineServiceOf } from "../src/routine-service.ts";
 
 interface FakeSprite {
   home: string;
@@ -230,6 +231,15 @@ export class FakeFleet implements Fleet {
         up: proc.exitCode === null && proc.signalCode === null,
       })),
     );
+  }
+
+  /** A gara's routine Service on the main Sprite, a placeholder that stays up until it is stopped. */
+  upRoutine(gara: string): Promise<void> {
+    return this.registerService(MAIN_SPRITE, {
+      name: routineServiceOf(gara),
+      cmd: "sleep",
+      args: ["60"],
+    });
   }
 
   /** What `sprite-env services stop` does on a real Sprite. */

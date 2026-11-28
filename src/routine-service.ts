@@ -9,11 +9,9 @@ const PREFIX = "routine-";
  */
 export const routineServiceOf = (gara: string): string => `${PREFIX}${gara}`;
 
-/** The gara whose routine is up on the main Sprite, or null. Launch never starts a second one. */
-export async function runningGara(fleet: Fleet): Promise<string | null> {
-  if (!(await fleet.exists(MAIN_SPRITE))) return null;
-  const routine = (await fleet.services(MAIN_SPRITE)).find(
-    (service) => service.up && service.name.startsWith(PREFIX),
-  );
-  return routine === undefined ? null : routine.name.slice(PREFIX.length);
+/** The gare whose routine is up on the main Sprite, which must exist. Launch never starts a second one. */
+export async function runningGare(fleet: Fleet): Promise<string[]> {
+  return (await fleet.services(MAIN_SPRITE))
+    .filter((service) => service.up && service.name.startsWith(PREFIX))
+    .map((service) => service.name.slice(PREFIX.length));
 }

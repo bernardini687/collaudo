@@ -30,7 +30,11 @@ export async function restoreMissingGare(
   const local = await backedUp(backupDir);
   if (local.length === 0) return;
   const present = new Set(await listGare(fleet));
-  for (const name of local.filter((n) => !present.has(n))) {
-    await fleet.push(MAIN_SPRITE, join(backupDir, name), archiveDirOf(name));
-  }
+  await Promise.all(
+    local
+      .filter((name) => !present.has(name))
+      .map((name) =>
+        fleet.push(MAIN_SPRITE, join(backupDir, name), archiveDirOf(name)),
+      ),
+  );
 }

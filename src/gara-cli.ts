@@ -17,6 +17,8 @@ const SECRETS = join(REPO, ".scratch");
 /** The local, incremental backup of every gara: teardowns add to it, launch puts it back. */
 const BACKUP_DIR = join(SECRETS, "gare");
 
+const usage = () => new Error(`Usage: ${GARA_USAGE}`);
+
 /** The commands that act on a gara. Returns false for a command that isn't one of them. */
 export async function garaCommand(args: string[]): Promise<boolean> {
   const [command, target] = args;
@@ -28,8 +30,8 @@ export async function garaCommand(args: string[]): Promise<boolean> {
   ) {
     return false;
   }
-  const usage = new Error(`Usage: ${GARA_USAGE}`);
-  const named = target !== undefined && !target.startsWith("--");
+  const named =
+    target === undefined || target.startsWith("--") ? undefined : target;
   const flag = (name: string, fallback: string): string => {
     const at = args.indexOf(`--${name}`);
     if (at === -1) return join(SECRETS, fallback);
@@ -44,25 +46,25 @@ export async function garaCommand(args: string[]): Promise<boolean> {
     Bun.file(spritesTokenFile)
       .text()
       .then((token) => spritesFleet({ token: token.trim() }));
-  const teardownOptions = () => ({
+  const teardownOptions = {
     backupDir: BACKUP_DIR,
     force: args.includes("--force"),
-  });
+  };
 
   if (command === "teardown" && args.includes("--all")) {
-    if (named) throw usage;
-    const destroyed = await teardownAll(await fleet(), teardownOptions());
+    if (named !== undefined) throw usage();
+    const destroyed = await teardownAll(await fleet(), teardownOptions);
     console.log(
       `${destroyed.length} Sprites destroyed, the main one included; gare backed up to ${BACKUP_DIR}`,
     );
     return true;
   }
-  if (target === undefined || !named) throw usage;
+  if (named === undefined) throw usage();
 
   switch (command) {
     case "launch": {
       const result = await launch({
-        garaFile: target,
+        garaFile: named,
         repoDir: REPO,
         fleet: await fleet(),
         secrets: {
@@ -79,21 +81,17 @@ export async function garaCommand(args: string[]): Promise<boolean> {
       return true;
     }
     case "status":
-      process.stdout.write(await status(await fleet(), target));
+      process.stdout.write(await status(await fleet(), named));
       return true;
     case "teardown": {
-      const destroyed = await teardown(
-        await fleet(),
-        target,
-        teardownOptions(),
-      );
+      const destroyed = await teardown(await fleet(), named, teardownOptions);
       console.log(
-        `${target}: ${destroyed.length} workers destroyed, apps torn down; gare backed up to ${BACKUP_DIR}`,
+        `${named}: ${destroyed.length} workers destroyed, apps torn down; gare backed up to ${BACKUP_DIR}`,
       );
       return true;
     }
     case "routine":
-      await routineCommand(target);
+      await routineCommand(named);
       return true;
     default:
       return false;

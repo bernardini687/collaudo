@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { hashDir } from "../src/hash.ts";
 import { launch, type LaunchOptions } from "../src/launch.ts";
 import { MAIN_SPRITE } from "../src/gara.ts";
+import { routineServiceOf } from "../src/routine-service.ts";
 import type { ExecOptions, ExecResult } from "../src/fleet.ts";
 import { FakeFleet } from "./fake-fleet.ts";
 import { failure } from "./harness.ts";
@@ -207,7 +208,7 @@ describe("refusals, before anything reaches a Sprite", () => {
 
   test("a gara whose archive is already on the main Sprite", async () => {
     await launch(options);
-    await fleet.stopService(MAIN_SPRITE, "routine-gara-1");
+    await fleet.stopService(MAIN_SPRITE, routineServiceOf("gara-1"));
     expect(await failure(launch(options))).toMatch(/already/u);
   });
 });
@@ -347,7 +348,7 @@ describe("the snapshot and the secrets", () => {
     await launch(options);
     const commit = await git(repo, "rev-parse", "HEAD");
     const routine = fleet.registered.find(
-      (s) => s.service.name === "routine-gara-1",
+      (s) => s.service.name === routineServiceOf("gara-1"),
     );
     expect(routine?.sprite).toBe(MAIN_SPRITE);
     expect(routine?.service.args.join(" ")).toContain(
@@ -370,7 +371,7 @@ describe("the snapshot and the secrets", () => {
     expect(
       await Bun.file(join(main(), "gare", "gara-2", "gara.yaml")).exists(),
     ).toBe(false);
-    await fleet.stopService(MAIN_SPRITE, "routine-gara-1");
+    await fleet.stopService(MAIN_SPRITE, routineServiceOf("gara-1"));
     await launch(options);
     expect(
       await Bun.file(join(main(), "gare", "gara-2", "gara.yaml")).exists(),

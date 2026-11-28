@@ -1,11 +1,11 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Archive, listGare, readArchive } from "./archive.ts";
+import { listGare, parseObject, readArchive } from "./archive.ts";
 import { backUpGare } from "./backup.ts";
 import type { Fleet } from "./fleet.ts";
 import { cantieri, MAIN_SPRITE } from "./gara.ts";
-import { runningGara } from "./routine-service.ts";
+import { runningGare } from "./routine-service.ts";
 
 interface TeardownOptions {
   /** The local backup the gare are added to. */
@@ -23,10 +23,10 @@ export async function teardown(
   name: string,
   options: TeardownOptions,
 ): Promise<string[]> {
-  const archive = await readArchive(fleet, name);
-  await refuseRunning(fleet, options, name);
+  const { dir, gara, meta } = await readArchive(fleet, name);
+  await refuseRunning(fleet, options.force, name);
   const destroyed: string[] = [];
-  for (const { sprite: worker } of cantieri(archive.gara)) {
+  for (const { sprite: worker } of cantieri(gara)) {
     if (worker === MAIN_SPRITE || !(await fleet.exists(worker))) continue;
     await fleet.destroy(worker);
     destroyed.push(worker);
@@ -34,8 +34,8 @@ export async function teardown(
   const local = await mkdtemp(join(tmpdir(), "collaudo-teardown-"));
   try {
     const file = join(local, "gara.json");
-    await writeTornDown(file, archive);
-    await fleet.push(MAIN_SPRITE, file, `${archive.dir}/gara.json`);
+    await writeTornDown(file, meta);
+    await fleet.push(MAIN_SPRITE, file, `${dir}/gara.json`);
   } finally {
     await rm(local, { recursive: true, force: true });
   }
@@ -51,22 +51,26 @@ export async function teardownAll(
   fleet: Fleet,
   options: TeardownOptions,
 ): Promise<string[]> {
-  if (await fleet.exists(MAIN_SPRITE)) {
-    const archives = await Promise.all(
-      (await listGare(fleet)).map((name) => readArchive(fleet, name)),
-    );
-    await refuseRunning(fleet, options);
-    await backUpGare(fleet, options.backupDir);
-    for (const archive of archives) {
-      await writeTornDown(
-        join(options.backupDir, archive.gara.name, "gara.json"),
-        archive,
-      );
-    }
-  }
   const sprites = await fleet.list();
-  const workers = sprites.filter((sprite) => sprite !== MAIN_SPRITE);
-  for (const worker of workers) await fleet.destroy(worker);
+  if (sprites.includes(MAIN_SPRITE)) {
+    await refuseRunning(fleet, options.force);
+    const gare = await listGare(fleet);
+    await backUpGare(fleet, options.backupDir);
+    await Promise.all(
+      gare.map(async (name) => {
+        const file = join(options.backupDir, name, "gara.json");
+        const text = await Bun.file(file)
+          .text()
+          .catch(() => null);
+        await writeTornDown(file, parseObject(text));
+      }),
+    );
+  }
+  await Promise.all(
+    sprites
+      .filter((sprite) => sprite !== MAIN_SPRITE)
+      .map((worker) => fleet.destroy(worker)),
+  );
   if (sprites.includes(MAIN_SPRITE)) await fleet.destroy(MAIN_SPRITE);
   return sprites;
 }
@@ -74,16 +78,18 @@ export async function teardownAll(
 /** Refuses while the routine drives the gara named, or any gara when none is named. */
 async function refuseRunning(
   fleet: Fleet,
-  options: TeardownOptions,
+  force: boolean | undefined,
   name?: string,
 ): Promise<void> {
-  if (options.force === true) return;
-  const running = await runningGara(fleet);
-  if (running === null || (name !== undefined && running !== name)) return;
+  if (force === true) return;
+  const running = (await runningGare(fleet)).filter(
+    (gara) => name === undefined || gara === name,
+  );
+  if (running.length === 0) return;
   throw new Error(
-    `${running} still running: its workers are being driven. Wait for it, or pass --force`,
+    `${running.join(", ")} still running: its workers are being driven. Wait for it, or pass --force`,
   );
 }
 
-const writeTornDown = (file: string, { meta }: Archive) =>
+const writeTornDown = (file: string, meta: Record<string, unknown>) =>
   Bun.write(file, `${JSON.stringify({ ...meta, torn_down: true }, null, 2)}\n`);
