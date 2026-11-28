@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { launch } from "./launch.ts";
+import { terminalProgress } from "./progress.ts";
 import { routineCommand } from "./routine-main.ts";
 import { codeload } from "./source.ts";
 import { spritesFleet } from "./sprites.ts";
@@ -74,6 +75,7 @@ export async function garaCommand(args: string[]): Promise<boolean> {
         },
         source: codeload,
         backupDir: BACKUP_DIR,
+        progress: terminalProgress(),
       });
       console.log(
         `launched ${result.gara}: ${result.cantieri} cantieri, Collaudo ${result.commit.slice(0, 7)}\ncheck on it with: collaudo status ${result.gara}`,

@@ -12,6 +12,7 @@ import {
   parseGara,
 } from "./gara.ts";
 import { writeJson } from "./json-file.ts";
+import type { Progress } from "./progress.ts";
 import { checkout, git, inspectRepo } from "./repo.ts";
 import { buildRunner, buildSuite } from "./worker-scripts.ts";
 import { listWorkOrders } from "./routine.ts";
@@ -34,6 +35,7 @@ export interface LaunchOptions {
   /** The local backup of gare; launch puts back every one the main Sprite lacks. */
   backupDir: string;
   now?: () => Date;
+  progress?: Progress;
 }
 
 /** What the routine needs of Collaudo itself on the main Sprite. */
@@ -65,6 +67,7 @@ export async function launch(options: LaunchOptions): Promise<{
   cantieri: number;
 }> {
   const { fleet, repoDir, secrets } = options;
+  const step: Progress = options.progress ?? ((_label, run) => run());
   const secretFiles = [
     [secrets.claudeTokenFile, "claude-token"],
     [secrets.spritesTokenFile, "sprites-token"],
@@ -90,19 +93,23 @@ export async function launch(options: LaunchOptions): Promise<{
     const blueprint = join(staged, "blueprint");
     const { name, tag } = gara.blueprint;
     try {
-      await checkout(repoDir, tag, [`blueprints/${name}`], blueprint, 2);
+      await step(`checking out blueprint ${name}@${tag}`, () =>
+        checkout(repoDir, tag, [`blueprints/${name}`], blueprint, 2),
+      );
     } catch {
       throw new GaraError([
         `blueprint: no ${name} at tag ${tag} in ${repoDir}`,
       ]);
     }
 
-    const bundles = await buildBundles({
-      workflows: gara.workflows,
-      repoDir,
-      outDir: join(staged, "bundles"),
-      source: options.source,
-    });
+    const bundles = await step("building skill bundles", () =>
+      buildBundles({
+        workflows: gara.workflows,
+        repoDir,
+        outDir: join(staged, "bundles"),
+        source: options.source,
+      }),
+    );
     await writeJson(join(staged, "bundles.json"), bundles);
     await writeJson(join(staged, "gara.json"), {
       collaudo: { commit, repo },
@@ -114,17 +121,19 @@ export async function launch(options: LaunchOptions): Promise<{
     });
 
     const code = join(stage, "code");
-    const tracked = new Set(
-      (await git(repoDir, "ls-tree", "--name-only", commit)).split("\n"),
-    );
-    await checkout(
-      repoDir,
-      commit,
-      SNAPSHOT_PATHS.filter((path) => tracked.has(path)),
-      code,
-    );
-    await buildRunner(join(code, "runner.js"));
-    await buildSuite(join(code, "suite.js"));
+    await step(`building the snapshot of ${commit.slice(0, 7)}`, async () => {
+      const tracked = new Set(
+        (await git(repoDir, "ls-tree", "--name-only", commit)).split("\n"),
+      );
+      await checkout(
+        repoDir,
+        commit,
+        SNAPSHOT_PATHS.filter((path) => tracked.has(path)),
+        code,
+      );
+      await buildRunner(join(code, "runner.js"));
+      await buildSuite(join(code, "suite.js"));
+    });
     const snapshot = `snapshots/${commit}`;
     const bin = join(stage, "collaudo");
     await writeFile(
@@ -133,40 +142,58 @@ export async function launch(options: LaunchOptions): Promise<{
     );
     await chmod(bin, 0o755);
 
-    if (!(await fleet.exists(MAIN_SPRITE))) {
-      await fleet.create(MAIN_SPRITE);
-    }
-    const running = await clearRoutines(fleet);
-    if (running !== undefined) {
-      throw new GaraError([
-        `${running} is still running on ${MAIN_SPRITE}: launch once it has finished`,
-      ]);
-    }
-    await restoreMissingGare(fleet, options.backupDir);
-    const taken = await fleet.exec(
-      MAIN_SPRITE,
-      ["bash", "-c", `test -e ${archive}`],
-      { timeoutMs: CALL_MS },
+    await step(`reaching ${MAIN_SPRITE}`, async () => {
+      if (!(await fleet.exists(MAIN_SPRITE))) {
+        await fleet.create(MAIN_SPRITE);
+      }
+      const running = await clearRoutines(fleet);
+      if (running !== undefined) {
+        throw new GaraError([
+          `${running} is still running on ${MAIN_SPRITE}: launch once it has finished`,
+        ]);
+      }
+    });
+    await step("restoring backed-up gare", () =>
+      restoreMissingGare(fleet, options.backupDir),
     );
-    if (taken.code === 0) {
-      throw new GaraError([`${gara.name} is already on ${MAIN_SPRITE}`]);
-    }
+    await step(`checking ${gara.name} is new`, async () => {
+      const taken = await fleet.exec(
+        MAIN_SPRITE,
+        ["bash", "-c", `test -e ${archive}`],
+        { timeoutMs: CALL_MS },
+      );
+      if (taken.code === 0) {
+        throw new GaraError([`${gara.name} is already on ${MAIN_SPRITE}`]);
+      }
+    });
 
     const ship = async (): Promise<void> => {
+      await step("pushing the archive and the snapshot", () =>
+        settled([
+          fleet.push(MAIN_SPRITE, staged, archive),
+          fleet.push(MAIN_SPRITE, code, snapshot),
+          fleet.push(MAIN_SPRITE, bin, "bin/collaudo", { mode: 0o755 }),
+        ]),
+      );
       await settled([
-        fleet.push(MAIN_SPRITE, staged, archive),
-        fleet.push(MAIN_SPRITE, code, snapshot),
-        fleet.push(MAIN_SPRITE, bin, "bin/collaudo", { mode: 0o755 }),
-      ]);
-      await settled([
-        call(
-          fleet,
-          MAIN_SPRITE,
-          `cd ${snapshot} && bun install --frozen-lockfile --production`,
-          INSTALL_MS,
-        ).then(() => call(fleet, MAIN_SPRITE, PROVISION_SCC, INSTALL_MS)),
-        call(fleet, MAIN_SPRITE, "mkdir -p secrets && chmod 700 secrets").then(
-          () =>
+        step("installing dependencies", () =>
+          call(
+            fleet,
+            MAIN_SPRITE,
+            `cd ${snapshot} && bun install --frozen-lockfile --production`,
+            INSTALL_MS,
+          ),
+        ).then(() =>
+          step("installing scc", () =>
+            call(fleet, MAIN_SPRITE, PROVISION_SCC, INSTALL_MS),
+          ),
+        ),
+        step("pushing the secrets", () =>
+          call(
+            fleet,
+            MAIN_SPRITE,
+            "mkdir -p secrets && chmod 700 secrets",
+          ).then(() =>
             settled(
               secretFiles.map(([local, remote]) =>
                 fleet.push(MAIN_SPRITE, local, `secrets/${remote}`, {
@@ -174,27 +201,32 @@ export async function launch(options: LaunchOptions): Promise<{
                 }),
               ),
             ),
+          ),
         ),
       ]);
 
-      const index = `${snapshot}/src/index.ts`;
-      await fleet.registerService(MAIN_SPRITE, {
-        name: "pages",
-        cmd: "bun",
-        args: [index, "serve", "gare", commit, String(PAGES_PORT)],
-        port: PAGES_PORT,
-      });
-      await fleet.setUrlAuth(MAIN_SPRITE, "public");
-      await fleet.registerService(MAIN_SPRITE, {
-        name: routineServiceOf(gara.name),
-        cmd: "bun",
-        args: [index, "routine", gara.name],
+      await step("starting the pages and the routine", async () => {
+        const index = `${snapshot}/src/index.ts`;
+        await fleet.registerService(MAIN_SPRITE, {
+          name: "pages",
+          cmd: "bun",
+          args: [index, "serve", "gare", commit, String(PAGES_PORT)],
+          port: PAGES_PORT,
+        });
+        await fleet.setUrlAuth(MAIN_SPRITE, "public");
+        await fleet.registerService(MAIN_SPRITE, {
+          name: routineServiceOf(gara.name),
+          cmd: "bun",
+          args: [index, "routine", gara.name],
+        });
       });
     };
     try {
       await ship();
     } catch (error) {
-      await call(fleet, MAIN_SPRITE, `rm -rf ${archive}`).catch(() => {});
+      await step("removing the partial archive", () =>
+        call(fleet, MAIN_SPRITE, `rm -rf ${archive}`),
+      ).catch(() => {});
       throw error;
     }
     return { gara: gara.name, commit, cantieri: grid.length };

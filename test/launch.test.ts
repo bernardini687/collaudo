@@ -415,3 +415,19 @@ describe("the backup of earlier gare", () => {
     expect(await onMain("gara-0")).toBe("live\n");
   });
 });
+
+describe("progress", () => {
+  test("reports the steps it waits on, from the blueprint to the routine", async () => {
+    const steps: string[] = [];
+    await launch({
+      ...options,
+      progress: (label, run) => {
+        steps.push(label);
+        return run();
+      },
+    });
+    expect(steps.at(0)).toBe("checking out blueprint kanban@v1");
+    expect(steps).toContain("installing dependencies");
+    expect(steps.at(-1)).toBe("starting the pages and the routine");
+  });
+});
