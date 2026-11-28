@@ -5,35 +5,27 @@ harness: claude-code # the version is recorded per phase, never pinned
 skills:
   implement:
     fetched:
-      {
-        source: mattpocock/skills,
-        commit: d65391149dbb5fe76478e76fa8d5122b2aa5a70e,
-        path: skills/engineering/implement,
-      }
+      source: mattpocock/skills
+      commit: d65391149dbb5fe76478e76fa8d5122b2aa5a70e
+      path: skills/engineering/implement
     hash: 72f446ef5b35d3df73c21b574ba2ae50ab3d02fc5d4da44b80f27ce13e7dc18d
   tdd:
     fetched:
-      {
-        source: mattpocock/skills,
-        commit: d65391149dbb5fe76478e76fa8d5122b2aa5a70e,
-        path: skills/engineering/tdd,
-      }
+      source: mattpocock/skills
+      commit: d65391149dbb5fe76478e76fa8d5122b2aa5a70e
+      path: skills/engineering/tdd
     hash: aaed5857190bc8088332725c9c8deecf560744f6f7ef0bdfccf4bdf3fe678c16
   codebase-design:
     fetched:
-      {
-        source: mattpocock/skills,
-        commit: d65391149dbb5fe76478e76fa8d5122b2aa5a70e,
-        path: skills/engineering/codebase-design,
-      }
+      source: mattpocock/skills
+      commit: d65391149dbb5fe76478e76fa8d5122b2aa5a70e
+      path: skills/engineering/codebase-design
     hash: 61f4936a45f334e894fe4c7e9b1bbaf509c1b451c2f8bddf91e563ac6ae82422
   code-review:
     fetched:
-      {
-        source: mattpocock/skills,
-        commit: d65391149dbb5fe76478e76fa8d5122b2aa5a70e,
-        path: skills/engineering/code-review,
-      }
+      source: mattpocock/skills
+      commit: d65391149dbb5fe76478e76fa8d5122b2aa5a70e
+      path: skills/engineering/code-review
     hash: cd5bdf2afe1680d10150ae58abacbc32e7a11d034be76c7ef6fad58546ce85e3
   simplify: built-in
 
@@ -42,22 +34,23 @@ phases:
     prompt: /implement {work_order}
     model: claude-sonnet-5-5
     effort: medium
-    timeout: 45m
+    timeout: 30m
     steering: |
       The implement skill mentions seams agreed in advance. Nobody agreed any: choose the seams yourself.
       The code-review skill is unavailable in this phase. Skip any review step of the implement skill; a later phase reviews your work.
     guards:
-      unavailable_skills: [code-review]
+      unavailable_skills:
+        - code-review
   - name: simplify
     prompt: simplify changes since {work_order_base}
     model: claude-sonnet-5-5
-    effort: medium
+    effort: high
     timeout: 20m
     steering: ""
     guards: {}
   - name: review
     prompt: /code-review {work_order_base}
-    model: claude-sonnet-5-5
+    model: claude-opus-5-5
     effort: medium
     timeout: 30m
     steering: |
