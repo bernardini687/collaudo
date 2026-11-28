@@ -1,15 +1,13 @@
-name: tracer-8
+name: tracer-9
 blueprint: kanban@kanban-v2
 templates:
   - name: bun-backend
     scaffold: "bun create bernardini687/bun-backend-template ."
-  - name: bare
-    scaffold: ""
 workflows:
-  - workflows/implement.yaml
+  - workflows/implement-simplify-review.yaml
 repetitions: 1
-work_orders: 2
+work_orders: 1
 foreword: |
-  Tracer bullet: 2 work orders, run to prove the pipeline on real Sprites. Not a result.
+  Tracer bullet: 1 work order, run to prove the implement-simplify-review phases on real Sprites. Not a result.
 notes: |
-  Bun backend template and bare with the implement workflow, limited to WO1-2.
+  Bun backend template with the implement-simplify-review workflow, limited to WO1.
