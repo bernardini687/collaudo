@@ -88,10 +88,6 @@ code,.mono { font-family:var(--mono); font-size:12px; }
 .works i.incident::after { content:""; position:absolute; top:-4px; right:-4px; width:7px; height:7px; border-radius:50%; background:var(--partial); border:1.5px solid var(--cream); }
 .cert .note { font-size:13px; line-height:20px; background:#fbf4e6; border-left:3px solid var(--stop); padding:8px 12px; margin:24px 0 0; }
 .cert .note.did_not_start { border-color:var(--dns); background:#f7eff9; }
-.gauge { position:relative; height:8px; width:260px; background:#efe9da; border-radius:4px; flex:none; }
-.gauge i { position:absolute; left:0; top:0; bottom:0; border-radius:4px; background:var(--ink2); }
-.gauge b { position:absolute; top:-2px; bottom:-2px; width:1px; background:#c9bfa6; }
-.gauge.dns i { background:repeating-linear-gradient(45deg,var(--dns) 0 3px,transparent 3px 7px); opacity:.6; width:100%; }
 .stories { display:flex; gap:12px; flex-wrap:wrap; }
 .stories .g > div { display:flex; gap:3px; height:var(--line); align-items:center; }
 .stories .g small { display:block; font:10px/16px var(--mono); color:var(--olive); }
@@ -125,7 +121,6 @@ code,.mono { font-family:var(--mono); font-size:12px; }
   .seal { top:14px; right:14px; width:84px; height:84px; }
   .cert .kv { grid-template-columns:minmax(0,1fr); row-gap:0; }
   .cert .kv > .k { margin-top:12px; }
-  .gauge { width:auto; flex:1 1 auto; max-width:260px; }
   .figs { flex-wrap:wrap; gap:8px 24px; }
   .review { grid-template-columns:auto minmax(0,1fr); row-gap:4px; }
   .review .why { grid-column:1 / -1; margin-bottom:12px; }
@@ -199,42 +194,6 @@ const stateClass = (state: string): string => `s-${state.replaceAll(" ", "-")}`;
 const section = (numeral: string, title: string, body: string): string =>
   `<div class="sec"><h3><span class="rn">${numeral}</span>${title}</h3><div class="kv">${body}</div></div>`;
 
-const GAUGE_FLOOR_MS = 100;
-const BUDGET = `${START_BUDGET_MS / 1000}s`;
-
-/**
- * Where a start time falls on the gauge, in percent. The scale is logarithmic from 0.1 s to the
- * budget allowed: most apps answer in a second or two, which a linear scale would leave empty.
- */
-export function gaugePercent(ms: number): number {
-  const decades = Math.log10(START_BUDGET_MS / GAUGE_FLOOR_MS);
-  const at =
-    Math.log10(Math.max(ms, GAUGE_FLOOR_MS) / GAUGE_FLOOR_MS) / decades;
-  return Math.max(2, Math.min(100, at * 100));
-}
-
-const GAUGE_TICKS = [1000, 10_000]
-  .map((ms) => `<b style="left:${gaugePercent(ms).toFixed(2)}%"></b>`)
-  .join("");
-
-/** A start time in seconds: one decimal under 10 s, so a fast start doesn't read as 0 s. */
-const startSeconds = (ms: number): string =>
-  `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`;
-
-function startSection(c: Certificate): string {
-  const { start } = c;
-  const ms = Number(start.ms);
-  const seconds = startSeconds(ms);
-  const body = start.started
-    ? `<div class="gauge" title="answered after ${seconds} of the ${BUDGET} allowed; ticks at 1s and 10s"><i style="width:${gaugePercent(ms).toFixed(2)}%"></i>${GAUGE_TICKS}</div><span>${seconds} <span class="muted">of ${BUDGET}</span></span>`
-    : `<div class="gauge dns"><i></i></div><span class="mono" style="color:var(--dns)">${start.lastLine === null ? "no output" : esc(start.lastLine)}</span>`;
-  return section(
-    "I",
-    "Start",
-    `<span class="k">./serve</span><div class="line">${body}</div>`,
-  );
-}
-
 function suiteSection(c: Certificate): string {
   const orders = [...new Set(c.stories.map((s) => s.workOrder))].toSorted(
     (a, b) => a - b,
@@ -258,7 +217,7 @@ function suiteSection(c: Certificate): string {
     .map((s) => `<span><i class="${stateClass(s)}"></i>${esc(s)}</span>`)
     .join("");
   return section(
-    "II",
+    "I",
     "Hidden suite",
     `<span class="k">${STORY_COUNT} stories</span><div><div class="stories">${groups}</div><div class="legend">${legend}</div></div>`,
   );
@@ -298,7 +257,7 @@ function checkerSection(c: Certificate, g: GaraVerdict): string {
       )
       .join("")}</div>`;
   }
-  return section("III", "Shared checker", body);
+  return section("II", "Shared checker", body);
 }
 
 function costSection(c: Certificate): string {
@@ -313,7 +272,7 @@ function costSection(c: Certificate): string {
       ? ""
       : `<span class="k">Incidents</span><div class="incidents">${cost.incidents.map((i) => `<div><b>●</b>${esc(i)}</div>`).join("")}</div>`;
   return section(
-    "IV",
+    "III",
     "Cost of the works",
     `<span class="k">Spent</span>${figs}${skillsRow(c)}${incidents}`,
   );
@@ -370,7 +329,7 @@ export function certificatePage(g: GaraVerdict, c: Certificate): string {
   const works = c.works
     .map(
       (w) =>
-        `<i class="${w.state}" data-state="${w.state}" title="WO${w.number} · ${esc(w.title)}${w.state === "not_run" ? " · not run" : w.state === "incident" ? " · incident, see IV" : ""}">${w.state === "clean" ? CHECK : ""}</i>`,
+        `<i class="${w.state}" data-state="${w.state}" title="WO${w.number} · ${esc(w.title)}${w.state === "not_run" ? " · not run" : w.state === "incident" ? " · incident, see III" : ""}">${w.state === "clean" ? CHECK : ""}</i>`,
     )
     .join("");
   const footer =
@@ -389,7 +348,7 @@ ${seal(c, g, "full")}
 <span class="k">Works carried out</span><div class="line"><span class="works">${works}</span></div>
 </div>
 ${c.note === null ? "" : `<p class="note ${c.verdict.kind}">${esc(c.note)}</p>`}
-${startSection(c)}${suiteSection(c)}${checkerSection(c, g)}${costSection(c)}
+${suiteSection(c)}${checkerSection(c, g)}${costSection(c)}
 <div class="signed">${footer}<div style="text-align:right"><div class="name">Mr. Collaudo</div><div class="muted" style="font-size:12px">${day(g.endedAt)}</div></div></div>
 </section>`;
   return document(`Certificato di collaudo · ${g.name} · ${c.id}`, body);

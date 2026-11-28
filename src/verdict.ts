@@ -77,7 +77,6 @@ export interface Certificate {
   note: string | null;
   /** What stopped the cantiere, when it was stopped and the cause is recorded. */
   cause: Cause | null;
-  start: { started: boolean; ms: number | null; lastLine: string | null };
   checker: CheckerRecord;
   cost: {
     wallMs: number;
@@ -435,7 +434,7 @@ async function certificate(
   }
   if (!started)
     noteParts.push(
-      `The app did not answer within ${START_BUDGET_MS / 1000} s under the start convention.`,
+      `The app did not answer within ${START_BUDGET_MS / 1000} s under the start convention. ${collaudo.last_line === null ? "./serve printed nothing." : `The last line ./serve printed: ${collaudo.last_line}`}`,
     );
 
   const fiveHour = phases.reduce((sum, p) => {
@@ -471,7 +470,6 @@ async function certificate(
     toolchain: toolchainOf(provisioning),
     note: noteParts.length === 0 ? null : noteParts.join(" "),
     cause: cause ?? null,
-    start: { started, ms: collaudo.start_ms, lastLine: collaudo.last_line },
     checker: collaudo.checker,
     cost: {
       wallMs: phases.reduce((s, p) => s + p.wall_ms, 0),

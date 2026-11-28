@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gaugePercent } from "../src/pages.ts";
 import { pagesHandler } from "../src/serve.ts";
 import { CHECKS } from "../src/suite/tests.ts";
 import { sealGeometry, STORY_COUNT, verdict } from "../src/verdict.ts";
@@ -78,36 +77,25 @@ describe("verdict", () => {
     ]);
   });
 
-  test("a stopped cantiere that did not start keeps its failed start", async () => {
+  test("a stopped cantiere that did not start names the last line ./serve printed", async () => {
     const g = await verdict(join(root, "fixture"));
     const c = g.certificates.find((x) => x.template.name === "stopdns");
-    expect(c?.start).toEqual({
-      started: false,
-      ms: null,
-      lastLine: "sh: vite: not found",
-    });
+    expect(c?.note).toContain(
+      "The last line ./serve printed: sh: vite: not found",
+    );
     const page = await get("/gare/fixture/fixture-stopdns-a-1");
     expect(page.text).toContain("STOPPED");
     expect(page.text).toContain("sh: vite: not found");
-    expect(page.text).toContain("gauge dns");
     expect(page.text).toContain("app never answered</span>");
   });
 
-  test("the start gauge puts a started app on a log scale up to the 60 s allowed", async () => {
+  test("the certificate has no start section", async () => {
     const page = await get("/gare/fixture/fixture-finished-a-1");
-    expect(page.text).toContain(
-      `<i style="width:${gaugePercent(21_000).toFixed(2)}%"></i>`,
-    );
-    expect(page.text).toContain('21s <span class="muted">of 60s</span>');
-    expect(gaugePercent(60_000)).toBe(100);
-    expect(gaugePercent(90_000)).toBe(100);
-    expect(gaugePercent(1000)).toBeCloseTo(35.99, 1);
-    expect(gaugePercent(10_000)).toBeCloseTo(71.99, 1);
-    expect(gaugePercent(240)).toBeGreaterThan(10);
-    expect(gaugePercent(0)).toBe(2);
+    expect(page.text).not.toContain("gauge");
+    expect(page.text).toContain('<span class="rn">I</span>Hidden suite');
   });
 
-  test("section IV shows which skills each phase called, and the workflow's skills never called", async () => {
+  test("section III shows which skills each phase called, and the workflow's skills never called", async () => {
     const g = await verdict(join(root, "fixture"));
     const by = (id: string) =>
       g.certificates.find((c) => c.template.name === id);
@@ -230,7 +218,7 @@ describe("pages", () => {
     expect(page.text).toContain("<small>WO3</small>");
   });
 
-  test("section III scales the stacked bars to the largest cantiere", async () => {
+  test("section II scales the stacked bars to the largest cantiere", async () => {
     const big = await get("/gare/fixture/fixture-finished-a-1");
     expect(big.text).toContain('class="stack-bar" style="width:100.00%"');
     const small = await get("/gare/fixture/fixture-cherr-a-1");
@@ -244,7 +232,7 @@ describe("pages", () => {
     );
   });
 
-  test("section IV shows the cost and lists the incidents", async () => {
+  test("section III shows the cost and lists the incidents", async () => {
     const page = await get("/gare/fixture/fixture-finished-a-1");
     expect(page.text).toContain("of a five-hour window");
     expect(page.text).toContain("WO2 implement: timeout");
