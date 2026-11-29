@@ -1,7 +1,7 @@
 import { foldStories } from "./fold.ts";
 import { runSuite } from "./run.ts";
 
-export const SUITE_USAGE =
+const SUITE_USAGE =
   "collaudo suite <base-url> [--token <token>] [--out <results.json>]";
 
 export async function suiteCommand(args: string[]): Promise<void> {
