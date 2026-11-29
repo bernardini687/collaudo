@@ -1,14 +1,14 @@
 # Collaudo
 
-![The first section of a certificato di collaudo: the impresa, its toolchain, the work orders carried out and Mr. Collaudo's stamp](docs/images/certificato.png)
+![The first section of a certificate: the impresa, its toolchain, the work orders carried out and Mr. Collaudo's stamp](docs/images/certificato.png)
 
-A framework for testing agentic workflows and starter templates head to head. Each workflow—template combination builds the same app from a given blueprint, on its own isolated machine. Once the work is done, a hidden test suite judges the running apps and _Mr. Collaudo_ inspects the code. He'll kindly send you an email with a link to the certificates at the end.
+A framework for testing **agentic workflows** and **starter templates** head to head. Each workflow/template combination builds the same app from a given **blueprint**, on its own isolated machine. Once the work is done, a **hidden test** suite judges the running apps and **Mr. Collaudo** inspects their code. He'll go as far as sending you an email with a link to the results at the end.
 
-- A _collaudo_ is Italian for the formal acceptance test of a finished work 🔍
-- An _impresa_ (contractor) is one workflow—template combination 🛠️
-- A _cantiere_ (building site) is one run of it, from a clean start to its collaudo 🏗️
-- A _gara_ (competition) starts a grid of imprese together, each repeated the same number of times 📊
-- _Mr. Collaudo_ is the agent who oversees a gara overnight and signs a _certificato_ (certificate) for each cantiere 👷
+- 🔍 _Collaudo_ is an Italian term for the formal acceptance test of a finished work
+- 🛠️ An _impresa_ (contractor) is one workflow/template combination
+- 🏗️ A _cantiere_ (building site) is the work carried out by an impresa
+- 📊 A _gara_ (competition) starts a grid of imprese together, each repeated a given number of times
+- 👷 _Mr. Collaudo_ is the agent who oversees a gara overnight and signs a certificate for each cantiere
 
 ```
 Usage:
@@ -21,13 +21,13 @@ Usage:
 
 ## The blueprint
 
-Every impresa builds the same app: small kanban boards in the browser, described in [`blueprints/kanban`](blueprints/kanban). Its [spec](blueprints/kanban/spec.md) lists the user stories and fixes the contract the hidden suite judges against: how the app starts, its routes and its testids. Six [work orders](blueprints/kanban/work-orders) slice it up, built one after another. A gara names the blueprint by git tag (`kanban@kanban-v2`), so it can't change under a running gara.
+Every impresa builds the same app: a small browser-based kanban board described in [`blueprints/kanban`](blueprints/kanban). Its [spec](blueprints/kanban/spec.md) lists the user stories and fixes the contract the hidden suite judges against. Six [work orders](blueprints/kanban/work-orders) carry the work. A gara names the blueprint by git tag (`kanban@kanban-v2`).
 
-The spec and work orders follow the shape of the `/to-spec` and `/to-tickets` skills from [Matt Pocock's skills](https://github.com/mattpocock/skills), and both example workflows hand each work order to his `/implement` skill. A workflow built on those skills gets exactly the input it expects.
+Spec and work orders follow the shape of the `/to-spec` and `/to-tickets` skills from [Matt Pocock's skills](https://github.com/mattpocock/skills). Both the example workflows hand each work order to his `/implement` skill.
 
 ## Workflows
 
-A workflow is a YAML file in [`workflows/`](workflows) that configures the harness and the skills it's given, along with the phases each work order goes through. Every phase is a fresh, unattended session with its own prompt, model and timeout. A trimmed take on [`implement-simplify-review.yaml`](workflows/implement-simplify-review.yaml):
+A workflow is a YAML in [`workflows/`](workflows) that configures the **harness** and the **skills** it needs, along with the **phases** each work order goes through. Every phase is a fresh, unattended session with its own **prompt**, **model** and **timeout**. A trimmed take on [`implement-simplify-review.yaml`](workflows/implement-simplify-review.yaml):
 
 ```yaml
 name: implement-simplify-review
@@ -79,11 +79,11 @@ phases:
 
 ## Bundles
 
-A bundle is everything a workflow's session is given, in one folder: skills (fetched, then checked against their pinned hashes), the harness settings, and each phase's settings. Collaudo's base layer in [`base/`](base) is merged under every workflow, so every impresa works with the same guard rails. `launch` builds a fresh bundle for each workflow and copies it onto every worker that uses it.
+A **bundle** is everything a workflow's session is given: skills (fetched, then checked against their pinned hashes), the harness settings, and each phase's settings. Collaudo's base layer in [`base/`](base) is merged under every workflow, so every impresa works within the same **guard rails** that the base defines. `launch` builds a fresh bundle for each workflow and ships it to every worker that needs it.
 
 ## Gare
 
-A gara is another YAML file in [`gare/`](gare): one blueprint, a set of templates, a set of workflows, and how many times each combination runs. This is [`hacksgiving.yaml`](gare/hacksgiving.yaml):
+A gara is another YAML in [`gare/`](gare): one **blueprint**, a set of **templates**, a set of **workflows**, and how many times each combination runs (**repetitions**). This is [`hacksgiving.yaml`](gare/hacksgiving.yaml):
 
 ```yaml
 name: hacksgiving # <gara-name>
@@ -104,7 +104,7 @@ notes: |
   example notes
 ```
 
-Two templates by two workflows, once each: four cantieri. A template is any command that scaffolds a repo into the current folder, and an empty one is for an empty repo. `work_orders` can be `all` or an integer, to run just a subset of them. The foreword and notes end up on the gara's cover page.
+Two templates by two workflows, once each: **four cantieri**. A template is any command that scaffolds a repo into the current folder, and an empty one is for an empty repo. `work_orders` can be `all` or an integer, to **run just a subset** of them. The **foreword** and **notes** end up on the gara's website.
 
 ## Try it yourself
 
@@ -120,11 +120,11 @@ Collaudo runs on [Sprites](https://fly.io/sprites/), Fly.io's sandboxed machines
 
 What happens on Fly.io:
 
-- `launch` builds everything on your laptop first, then ships one snapshot of Collaudo and the secrets to a `collaudo-main` Sprite (creating it if missing), makes its pages public and starts the routine there. **Everything runs off your laptop from now on**
-- The routine gives each cantiere its own worker Sprite, scaffolds the template, adds the blueprint and commits the baseline
+- `launch` builds everything on your laptop first, then ships one snapshot of Collaudo and the secrets to a `collaudo-main` Sprite (creating it if missing), serves the website and starts the **routine** there. **Everything runs off your laptop from now on**
+- The routine gives each cantiere its own **worker Sprite**, scaffolds the template, adds the blueprint and commits the baseline
 - Work orders go round-robin over every cantiere, one phase at a time, paced to the subscription's five-hour usage windows
-- Once the work is done, Mr. Collaudo judges each cantiere and signs its certificate, then emails you a link to the gara's cover page served by `collaudo-main`
-- `collaudo status <gara-name>` shows how far it has got. Workers stay up until `collaudo teardown <gara-name>`, which backs up the gara to `.scratch/gare/` first
+- Once the work is done, Mr. Collaudo judges each cantiere and signs its certificate, then emails you a link to the gara's website served by `collaudo-main`
+- `collaudo status <gara-name>` shows how a gara is doing. Workers stay until `collaudo teardown <gara-name>`, which backs up the gara to `.scratch/gare/` first
 
 ## Internal commands
 
@@ -132,6 +132,6 @@ Not listed by typing `collaudo`, because `launch` runs or starts each of them it
 
 - `collaudo build <workflow.yaml> <out-dir>`: writes a workflow's bundle to a folder, for inspecting it before a gara; `launch` builds every bundle itself
 - `collaudo routine <gara>`: the routine that drives a gara, started by `launch` on the main Sprite
-- `collaudo serve <gare-dir> <commit> [port]`: serves the public pages, started by `launch` on the main Sprite
-- `collaudo build-runner <out-file>`: bundles the runner, the script that a worker Sprite uses to tackle a work order through its workflow phases; `launch` builds it into the snapshot it ships
+- `collaudo serve <gare-dir> <commit> [port]`: serves the website, started by `launch` on the main Sprite
+- `collaudo build-runner <out-file>`: bundles the **runner**, the script that a worker Sprite uses to tackle a work order through its workflow phases; `launch` builds it into the snapshot it ships
 - `collaudo suite <base-url> [--token <token>] [--out <results.json>]`: copies the hidden suite onto a cantiere's worker Sprite only after the work has ended, runs it against the app on localhost, then deletes it
