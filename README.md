@@ -23,7 +23,7 @@ Usage:
 
 Every impresa builds the same app: a small browser-based kanban board described in [`blueprints/kanban`](blueprints/kanban). Its [spec](blueprints/kanban/spec.md) lists the user stories and fixes the contract the hidden suite judges against. Six [work orders](blueprints/kanban/work-orders) carry the work. A gara names the blueprint by git tag (`kanban@kanban-v2`).
 
-Spec and work orders follow the shape of the `/to-spec` and `/to-tickets` skills from [Matt Pocock's skills](https://github.com/mattpocock/skills). Both the example workflows hand each work order to his `/implement` skill.
+Spec and work orders follow the shape of the `/to-spec` and `/to-tickets` skills from [Matt Pocock's skills](https://github.com/mattpocock/skills). Both example workflows hand each work order to his `/implement` skill.
 
 ## Workflows
 
@@ -115,12 +115,12 @@ Collaudo runs on [Sprites](https://fly.io/sprites/), Fly.io's sandboxed machines
    - `claude-token`: a Claude Code token, minted from `claude setup-token`
    - `sprites-token`: a Sprites token, minted from `fly.io/dashboard/<org>/sprites/tokens`
    - `recipient`: the email address for Mr. Collaudo to send the email to
-3. Configure AgentMail connector with an API key from the [service](https://www.agentmail.to/) (`fly.io/dashboard/<org>/sprites/connectors`)
+3. Configure the AgentMail connector with an API key from the [service](https://www.agentmail.to/) (`fly.io/dashboard/<org>/sprites/connectors`)
 4. Run `collaudo launch gare/hacksgiving.yaml`
 
 What happens on Fly.io:
 
-- `launch` builds everything on your laptop first, then ships one snapshot of Collaudo and the secrets to a `collaudo-main` Sprite (creating it if missing), serves the website and starts the **routine** there. **Everything runs off your laptop from now on**
+- `launch` builds everything on your laptop first, then ships one snapshot of Collaudo and the secrets to a `collaudo-main` Sprite (creating it if missing), serves the website and starts the **routine** there. **Nothing runs on your laptop from now on**
 - The routine gives each cantiere its own **worker Sprite**, scaffolds the template, adds the blueprint and commits the baseline
 - Work orders go round-robin over every cantiere, one phase at a time, paced to the subscription's five-hour usage windows
 - Once the work is done, Mr. Collaudo judges each cantiere and signs its certificate, then emails you a link to the gara's website served by `collaudo-main`
