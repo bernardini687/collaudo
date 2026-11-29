@@ -118,6 +118,8 @@ Collaudo runs on [Sprites](https://fly.io/sprites/), Fly.io's sandboxed machines
 3. Configure the AgentMail connector with an API key from the [service](https://www.agentmail.to/) (`fly.io/dashboard/<org>/sprites/connectors`)
 4. Run `collaudo launch gare/hacksgiving.yaml`
 
+![collaudo launch going through each step, from checking out the blueprint to starting the pages and the routine, each with how long it took](docs/images/launch.gif)
+
 What happens on Fly.io:
 
 - `launch` builds everything on your laptop first, then ships one snapshot of Collaudo and the secrets to a `collaudo-main` Sprite (creating it if missing), serves the website and starts the **routine** there. **Nothing runs on your laptop from now on**
