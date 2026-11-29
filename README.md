@@ -1,31 +1,37 @@
 # Collaudo
 
-An empirical benchmark of whether starter templates and agent workflows change the quality of what a coding agent builds. See [GLOSSARY.md](GLOSSARY.md) for the vocabulary.
+> picture of the first section of a certificate
 
-## Commands
+A framework for testing agentic workflows and starter templates head to head. Each workflow—template combination builds the same app from a given blueprint, on its own isolated machine. Once the work is done, a hidden test suite judges the running apps and _Mr. Collaudo_ inspects the code. He'll kindly send you an email with a link to the certificates at the end.
 
-- `bun src/index.ts`: runs the `collaudo` CLI
-- `collaudo validate|render <workflow.yaml>`: checks a workflow file, or prints what each phase receives
-- `collaudo build <workflow.yaml> <out-dir>`: builds the bundle. The base layer lives in [`base/`](base) and is merged under every phase. The workflows are in [`workflows/`](workflows)
-- `collaudo launch <gara.yaml>`: hands a gara to Mr. Collaudo on the main Sprite and returns. It refuses a dirty tree, builds every workflow, puts back any backed-up gara the main Sprite lacks, ships one snapshot and the secrets, makes the main Sprite's pages public, and starts the routine, clearing any finished gara's routine Service. The secrets are read from `.scratch/claude-token`, `.scratch/sprites-token` and `.scratch/recipient` unless a flag says otherwise
-- `collaudo status <gara>`: prints the gara's state from the main Sprite: each cantiere's work orders, phases and outcomes, and what the routine is waiting for
-- `collaudo teardown <gara>`: destroys the gara's workers, marks its apps torn down, and adds every gara to the backup in `.scratch/gare/`. It never runs by itself, and never touches the main Sprite or the rest of the archive
-- `collaudo teardown --all`: marks every gara torn down, backs them all up to `.scratch/gare/`, then destroys every `collaudo-` Sprite, the main one included. A failed backup destroys nothing
-- `bun run check`: format checks, lints, type checks, scans for unused code, tests. CI does it
-- `bun run test:e2e`: the `*.e2e.ts` tests, which drive a real browser through Playwright (`bunx playwright install chromium` first). Only CI runs them routinely
-- `bun run fix`: lets the agent save some tokens
+- A _collaudo_ is Italian for the formal acceptance test of a finished work 🔍
+- An _impresa_ (contractor) is one workflow—template combination 🛠️
+- A _cantiere_ (building site) is one run of it, from a clean start to its collaudo 🏗️
+- A _gara_ (competition) starts a grid of imprese together, each repeated the same number of times 📊
+- _Mr. Collaudo_ is the agent who oversees a gara overnight and signs a _certificato_ (certificate) for each cantiere 👷
 
-## Tooling
+commands
 
-Agents write most of the code, so the checks are strict and fast. Cheap feedback steers them.
+```
+```
 
-- **Bun**: TypeScript runtime, package manager, test runner and formatter in one binary
-- **oxlint**: lints with strict, type-aware rules and errors reporting (`oxlint-tsgolint`), so no ESLint and no `tsc`
-- **knip**: catches unused files, exports and dependencies
-- **Dependabot**: one grouped PR a month for dependencies, one for GitHub Actions
+> a sentence or two about the kanban blueprint, how coupled it is to spec and tickets proposed by matt pocock's skills
 
-The formatter skips `.agents/` (skills pinned by `skills-lock.json`), `blueprints/` (frozen) and `.scratch/`.
+> a short workflow definition yaml example
 
-## Keep the oven warm 🍞
+> a sentence or two about what we mean by "bundle"
 
-- `bun upgrade`, bump `packageManager`, `bun update`
+> a short gara definition yaml example
+
+> how to try it yourself and what to expect happening on fly.io
+    > `bun link`
+    > .scratch requirements
+
+## Internal commands
+
+Not listed by typing `collaudo` because they are not expected to be run by hand:
+
+- `collaudo routine <gara>`: the routine that drives a gara, started by `launch` on the main Sprite
+- `collaudo serve <gare-dir> <commit> [port]`: serves the public pages, started by `launch` on the main Sprite
+- `collaudo build-runner <out-file>`: builds the worker's runner, which `launch` does while it builds the bundle
+- `collaudo suite <base-url> [--token <token>] [--out <results.json>]`: the hidden suite, handed run after the app is built  each worker Sprite against a cantiere's app

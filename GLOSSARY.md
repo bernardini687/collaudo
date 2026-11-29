@@ -1,7 +1,5 @@
 # Collaudo
 
-An empirical benchmark of whether starter templates and agent workflows change the quality of what a coding agent builds. The name is Italian for the formal testing of a finished work before it is accepted: an acceptance test of AI-built code, judged by a hidden suite no agent has seen.
-
 ## Language
 
 **Mr. Collaudo**:

@@ -9,8 +9,7 @@ import { teardown, teardownAll } from "./teardown.ts";
 
 export const GARA_USAGE = `collaudo launch <gara.yaml> [--claude-token-file f] [--sprites-token-file f] [--recipient-file f]
   collaudo status <gara> [--sprites-token-file f]
-  collaudo teardown <gara>|--all [--force] [--sprites-token-file f]
-  collaudo routine <gara>   (runs on the main Sprite)`;
+  collaudo teardown <gara>|--all [--force] [--sprites-token-file f]`;
 
 const REPO = join(import.meta.dir, "..");
 /** The author keeps the secrets in the git-ignored `.scratch/`; each flag overrides one. */
