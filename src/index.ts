@@ -11,7 +11,6 @@ import { parseWorkflow, WorkflowError } from "./workflow.ts";
 const USAGE = `Usage:
   collaudo validate <workflow.yaml>
   collaudo render <workflow.yaml>
-  collaudo build <workflow.yaml> <out-dir>
   ${GARA_USAGE}`;
 
 async function main(args: string[]): Promise<void> {
